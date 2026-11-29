@@ -784,8 +784,10 @@ select { max-width: 100%; text-overflow: ellipsis; }
       if (!e.abfahrt) {
         // Folgt am selben Tag noch ein Einsatz, fährt der Techniker direkt weiter:
         // die Fahrt ist die Anfahrt des nächsten Auftrags, eine Abfahrt gibt es nicht
-        const naechster = erg[n + 1] && erg[n + 1].datum === e.datum ? erg[n + 1] : null;
-        if (naechster) e.weiter = { auftrags_nr: naechster.auftrags_nr, kunde: naechster.kunde };
+        // ebenso, wenn derselbe Auftrag an einem späteren Tag weitergeht (Übernachtung vor Ort)
+        const naechster = erg[n + 1] && erg[n + 1].datum === e.datum ? erg[n + 1]
+          : e.auftrags_nr && e.auftrags_nr !== "?" ? erg.slice(n + 1).find((x) => x.auftrags_nr === e.auftrags_nr && x.datum !== e.datum) : null;
+        if (naechster) e.weiter = { auftrags_nr: naechster.auftrags_nr, kunde: naechster.kunde, datum: naechster.datum };
         else e.warnungen.push("Keine Abfahrt eingetragen – Rückfahrtzettel fehlt evtl.");
       }
       if (!e.arbeit) e.warnungen.push("Keine Arbeitszeit eingetragen");
@@ -871,42 +873,78 @@ select { max-width: 100%; text-overflow: ellipsis; }
 
   const uhrzeitKurz = (sp) => sp.split("-").map((t) => `${parseInt(t.slice(0, 2), 10)}:${t.slice(3)}`).join("-");
 
+  /** 09.11.26 / 09.-12.11.26 / 30.10.-02.11.26 / 30.12.26-02.01.27 */
+  function zeitraumKurz(daten) {
+    const d = [...new Set(daten)].map(parseDatum).sort((x, y) => x - y);
+    if (!d.length) return "";
+    const von = d[0], bis = d[d.length - 1];
+    if (+von === +bis) return datumText(von, false);
+    if (von.getUTCFullYear() !== bis.getUTCFullYear()) return `${datumText(von, false)}-${datumText(bis, false)}`;
+    const vorne = von.getUTCMonth() === bis.getUTCMonth() ? `${zwei(von.getUTCDate())}.` : `${zwei(von.getUTCDate())}.${zwei(von.getUTCMonth() + 1)}.`;
+    return `${vorne}-${datumText(bis, false)}`;
+  }
+
+  /**
+   * Positionen je Auftrag (nicht je Tag): alle Tage eines Auftrags in der Woche ergeben eine Gruppe
+   * „Auftrag 1972059, Naspa/Montabaur, 09.-12.11.26“ mit zusammengezählten Stunden, km und Kosten.
+   * Einsätze ohne Auftragsnummer werden nach ihrer Bezeichnung zusammengefasst; Planungszeit (ibs intern) unter „IBS“.
+   */
   function gruppen(liste, einst, kurzname) {
     const satz = Number(einst.stundensatz);
     const kmSatz = Number(einst.km_satz || 0);
     const nachtSatz = Number(einst.planung_nacht || 0);
     const wer = kurzname ? ` (${kurzname})` : "";
-    const erg = [];
-    let planung = 0;
     const pos = (titel, menge, einheit, preis) => ({ titel, menge, einheit, einzelpreis: preis, gesamt: runden(menge * preis) });
+    const std = (x) => Math.round(x * 100) / 100;
 
+    const nachAuftrag = new Map();
+    let planung = 0;
     for (const e of liste) {
-      const datumKurz = datumText(parseDatum(e.datum), false);
-      let titel;
-      if (e.manuell && !e.auftrags_nr) {
-        const z = e.arbeit ? `${uhrzeitKurz(e.arbeit)} Uhr` : "";
-        titel = [e.bezeichnung || "Einsatz", datumKurz, z].filter(Boolean).join(", ");
-      } else {
-        const ort = e.manuell ? e.bezeichnung : [e.typ || e.kunde, e.stadt].filter(Boolean).join("/");
-        titel = [`Auftrag ${e.auftrags_nr}`, ort, datumKurz].filter(Boolean).join(", ");
-      }
-      const p = [];
-      if (e.anfahrt) p.push(pos(`Fahrzeitkosten Hinfahrt${wer}`, stunden(e.anfahrt), "Std.", satz));
-      if (e.arbeit) p.push(pos(`Arbeitslohn${wer}`, stunden(e.arbeit), "Std.", satz));
-      if (e.abfahrt) p.push(pos(`Fahrzeitkosten Rückfahrt${wer}`, stunden(e.abfahrt), "Std.", satz));
-      if (e.km && kmSatz) p.push(pos("Kilometergeld Hin- und Zurück", Number(e.km), "km", kmSatz));
-      for (const k of e.kosten || []) {
-        const menge = Number(k.menge || 1);
-        p.push(pos(k.bezeichnung, menge, "Pauschale", Number(k.betrag)));
-        // pro Hotelnacht zusätzlich Planungszeit (Nächte = eigenes Feld oder Menge)
-        if (nachtSatz && istHotel(k.bezeichnung)) p.push(pos("Planungszeit Hotelübernachtung", Number(k.naechte || menge), "Pauschale", nachtSatz));
-      }
-      if (p.length) erg.push({ titel, positionen: p, summe: runden(p.reduce((s, x) => s + x.gesamt, 0)) });
+      const key = e.auftrags_nr ? `a:${e.auftrags_nr}` : `b:${normName(e.bezeichnung || "Einsatz")}`;
+      if (!nachAuftrag.has(key)) nachAuftrag.set(key, []);
+      nachAuftrag.get(key).push(e);
       planung += e.intern.reduce((s, i) => s + internStunden(i), 0);
     }
+    const erg = [];
+    for (const teil of nachAuftrag.values()) {
+      const e = teil[0];
+      const zeitraum = zeitraumKurz(teil.map((x) => x.datum));
+      let titel;
+      if (!e.auftrags_nr) {
+        // ein einzelner Einsatz ohne Zettel behält seine Uhrzeit
+        const z = teil.length === 1 && e.arbeit ? `${uhrzeitKurz(e.arbeit)} Uhr` : "";
+        titel = [e.bezeichnung || "Einsatz", zeitraum, z].filter(Boolean).join(", ");
+      } else {
+        const mitOrt = teil.find((x) => !x.manuell) || e;
+        const ort = mitOrt.manuell ? mitOrt.bezeichnung : [mitOrt.typ || mitOrt.kunde, mitOrt.stadt].filter(Boolean).join("/");
+        titel = [`Auftrag ${e.auftrags_nr}`, ort, zeitraum].filter(Boolean).join(", ");
+      }
+      const summe = (seg) => std(teil.reduce((s, x) => s + (x[seg] ? stunden(x[seg]) : 0), 0));
+      const km = teil.reduce((s, x) => s + (Number(x.km) || 0), 0);
+      const p = [];
+      if (summe("anfahrt")) p.push(pos(`Fahrzeitkosten Hinfahrt${wer}`, summe("anfahrt"), "Std.", satz));
+      if (summe("arbeit")) p.push(pos(`Arbeitslohn${wer}`, summe("arbeit"), "Std.", satz));
+      if (summe("abfahrt")) p.push(pos(`Fahrzeitkosten Rückfahrt${wer}`, summe("abfahrt"), "Std.", satz));
+      if (km && kmSatz) p.push(pos("Kilometergeld Hin- und Zurück", km, "km", kmSatz));
+      // gleiche Kosten (Bezeichnung und Betrag) zusammenzählen, Hotelnächte ebenso
+      const kosten = new Map();
+      for (const k of teil.flatMap((x) => x.kosten || [])) {
+        const schl = `${k.bezeichnung}|${Number(k.betrag)}`;
+        const menge = Number(k.menge || 1);
+        const vorher = kosten.get(schl) || { bezeichnung: k.bezeichnung, betrag: Number(k.betrag), menge: 0, naechte: 0 };
+        vorher.menge = std(vorher.menge + menge);
+        vorher.naechte = std(vorher.naechte + Number(k.naechte || menge));
+        kosten.set(schl, vorher);
+      }
+      for (const k of kosten.values()) {
+        p.push(pos(k.bezeichnung, k.menge, "Pauschale", k.betrag));
+        if (nachtSatz && istHotel(k.bezeichnung)) p.push(pos("Planungszeit Hotelübernachtung", k.naechte, "Pauschale", nachtSatz));
+      }
+      if (p.length) erg.push({ titel, positionen: p, summe: runden(p.reduce((s, x) => s + x.gesamt, 0)) });
+    }
     if (planung) {
-      const p = [pos("Planungszeit", Math.round(planung * 100) / 100, "Std.", satz)];
-      erg.push({ titel: "IBS", positionen: p, summe: p[0].gesamt });
+      const p = [pos("Planungszeit", std(planung), "Std.", satz)];
+      erg.unshift({ titel: "IBS", positionen: p, summe: p[0].gesamt });
     }
     erg.forEach((g, n) => g.positionen.forEach((x, m) => { x.nr = `${n + 1}.${m + 1}`; }));
     return erg;
@@ -1781,7 +1819,10 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
   /** Sätze, mit denen eine Rechnung erstellt wurde (ältere Rechnungen: aktuelle Einstellungen) */
   const SAETZE = ["stundensatz", "km_satz", "planung_nacht", "mwst"];
-  const saetzeVon = (r) => ({ ...einst(), ...(r && r.saetze ? r.saetze : {}) });
+  /** Eigener Stundensatz des Technikers (z. B. Azubi), sonst der aus den Einstellungen */
+  const stundensatzVon = (k) => { const x = Number((S.techniker[k] || {}).stundensatz); return Number.isFinite(x) && x > 0 ? x : null; };
+  const einstFuer = (k) => ({ ...einst(), ...(stundensatzVon(k) ? { stundensatz: stundensatzVon(k) } : {}) });
+  const saetzeVon = (r, k) => ({ ...einstFuer(k || (r && r.techniker)), ...(r && r.saetze ? r.saetze : {}) });
   const kurznameFuer = (r, k) => (r && typeof r.kurzname === "string" ? r.kurzname : kurzname(k));
 
   async function nummerVergeben() {
@@ -1804,7 +1845,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
     if (!liste.length) throw new Error(`Keine Einsätze in ${wocheText(woche)}`);
     const alt = rechnungFuer(k, woche);
     // neu erstellen: mit den Sätzen der ursprünglichen Rechnung, neue Rechnung: aktuelle Einstellungen
-    const saetze = Object.fromEntries(SAETZE.map((x) => [x, saetzeVon(alt)[x]]));
+    // neue Rechnung: aktueller Stundensatz des Technikers; „Neu erstellen“ übernimmt ihn ebenfalls neu
+    const saetze = Object.fromEntries(SAETZE.map((x) => [x, x === "stundensatz" ? einstFuer(k).stundensatz : saetzeVon(alt, k)[x]]));
     const kn = kurznameFuer(alt, k);
     const daten = K.rechnungsDaten(liste, { ...einst(), ...saetze }, kn);
     const nummer = alt ? alt.nummer : await nummerVergeben();
@@ -2123,7 +2165,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
       ${sp ? `<small class="leise zeit">${esc(K.zahl(K.stunden(sp)))} Std.</small>` : ""}</div>`;
     const zeiten = `<div class="zeiten">
       ${spanne("Anfahrt", e.anfahrt)}${spanne("Arbeitszeit", e.arbeit)}${e.weiter ? `<div><span>Abfahrt</span><b class="zeit">weiter</b>
-        <small class="leise">zu ${e.weiter.auftrags_nr ? `Auftrag ${esc(e.weiter.auftrags_nr)}` : esc(e.weiter.kunde || "nächstem Einsatz")}</small></div>`
+        <small class="leise">${e.weiter.auftrags_nr === e.auftrags_nr && e.weiter.datum !== e.datum ? `Auftrag geht am ${esc(e.weiter.datum.slice(0, 6))} weiter`
+          : `zu ${e.weiter.auftrags_nr ? `Auftrag ${esc(e.weiter.auftrags_nr)}` : esc(e.weiter.kunde || "nächstem Einsatz")}`}</small></div>`
         : spanne("Abfahrt", e.abfahrt, !e.abfahrt && !e.manuell)}
       <div><span>km</span><b class="zeit">${esc(e.km ?? "–")}</b></div>
       <div><span>Zusammen</span><b class="zeit">${esc(K.zahl(e.stunden))} Std.</b></div>
@@ -2184,7 +2227,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   function ansichtTechniker(k) {
     const t = S.techniker[k];
     const alle = einsaetzeVon(k);
-    const e = einst();
+    const e = einstFuer(k);
     const h = heute();
     const hTag = Date.UTC(h.getFullYear(), h.getMonth(), h.getDate());
     const wochen = Object.entries(K.wochen(alle)).map(([woche, liste]) => {
@@ -2271,11 +2314,12 @@ select { max-width: 100%; text-overflow: ellipsis; }
           <div class="liste">${zettel || `<p class="leise">Noch keine Zettel.</p>`}</div></details>
       </section>
       ${S.kannSchreiben && admin ? `<section class="karte">
-        <details data-key="techniker-daten"><summary>Name, Schreibweise und Tagessoll</summary>
+        <details data-key="techniker-daten"><summary>Name, Stundensatz und Tagessoll</summary>
           <form data-form="techniker-daten" class="felder" data-techniker="${esc(k)}">
             <label>Name (wie auf dem Auftragszettel)<input name="name" value="${esc(t.name)}" required id="td-name"></label>
             <label>Auf der Rechnung<input name="kurzname" value="${esc(t.kurzname || "")}" placeholder="${esc(K.kurznameVon(t.name))}" id="td-kurz"></label>
             <label class="ganz">Weitere Schreibweisen auf Zetteln (mit Komma trennen)<input name="aliase" value="${esc((t.aliase || []).join(", "))}" placeholder="z. B. Samed Makbay" id="td-aliase"></label>
+            <label>Stundensatz netto in € (leer = ${esc(K.zahl(Number(einst().stundensatz)))} € aus den Einstellungen)<input name="stundensatz" value="${esc(stundensatzVon(k) ? K.zahl(stundensatzVon(k)) : "")}" inputmode="decimal" placeholder="${esc(K.zahl(Number(einst().stundensatz)))}" id="td-satz"></label>
             <label>Tagessoll in Stunden (Mo–Fr)<input name="tagessoll" value="${esc(stdText(sollVon(k)))}" inputmode="decimal" id="td-soll"></label>
             <label>Soll zählt ab (leer = erster Einsatz)<input type="date" name="soll_ab" value="${esc(datumOderNull(t.soll_ab) ? t.soll_ab.split(".").reverse().join("-") : "")}" id="td-soll-ab"></label>
             <button class="knopf zweit">Speichern</button>
@@ -3862,8 +3906,10 @@ Regeln:
         const soll = wert("tagessoll"), sollAb = ausIso(wert("soll_ab"));
         if (wert("soll_ab") && !datumOderNull(sollAb)) throw new Error("Bitte bei „Soll zählt ab“ ein gültiges Datum wählen.");
         if (soll && K.tagessoll(soll) !== Number(soll.replace(",", "."))) throw new Error("Bitte beim Tagessoll eine Zahl zwischen 0 und 24 eingeben, z. B. 8.");
+        let stundensatz = null;
+        if (wert("stundensatz")) { try { stundensatz = K.betrag(wert("stundensatz")); } catch { throw new Error("Bitte beim Stundensatz einen Betrag wie 40 oder 22,50 eingeben."); } }
         await schreibe(() => S.db.doc(`techniker/${k}`).set({ ...S.techniker[k], name: wert("name"), kurzname: wert("kurzname"), aliase,
-          tagessoll: K.tagessoll(soll), soll_ab: sollAb }), "Gespeichert.");
+          tagessoll: K.tagessoll(soll), soll_ab: sollAb, stundensatz }), "Gespeichert. Neue Rechnungen nutzen den Stundensatz; bestehende über „Neu erstellen“.");
       } else if (art === "kosten") {
         let betrag, menge;
         try { betrag = K.betrag(wert("betrag")); menge = K.betrag(wert("menge") || "1"); }
