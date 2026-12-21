@@ -2,6 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob: data: https://kgzaftpbzuddgxasbezh.supabase.co wss://kgzaftpbzuddgxasbezh.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#f5f5f7" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
@@ -1695,6 +1696,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     worker: "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
     jspdf: "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
     jszip: "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js",
+    ...((window.PLATTFORM && window.PLATTFORM.bibliotheken) || {}), // die eigenständige Version liefert sie selbst aus
   };
   const STANDARD = {
     stundensatz: 46, km_satz: 0.45, planung_nacht: 46, mwst: 19, nummer_jahr: new Date().getFullYear(), nummer_naechste: 1,
@@ -1795,6 +1797,13 @@ select { max-width: 100%; text-overflow: ellipsis; }
     el.hidden = false;
     clearTimeout(meldungTimer);
     meldungTimer = setTimeout(() => { el.hidden = true; }, fehler ? 7000 : 3500);
+  }
+
+  /** CSV-Feld; Texte wie „=HYPERLINK(…)“ dürfen in Excel nicht als Formel laufen */
+  function csvFeld(x) {
+    let s = String(x ?? "");
+    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d.]+(,\d+)?$/.test(s)) s = `'${s}`;
+    return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }
 
   const skripte = {};
@@ -1945,7 +1954,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
   /** Sätze, mit denen eine Rechnung erstellt wurde (ältere Rechnungen: aktuelle Einstellungen) */
   const SAETZE = ["stundensatz", "km_satz", "planung_nacht", "mwst"];
   /** Eigener Stundensatz des Technikers (z. B. Azubi), sonst der aus den Einstellungen */
-  const stundensatzVon = (k) => { const x = Number((S.techniker[k] || {}).stundensatz); return Number.isFinite(x) && x > 0 ? x : null; };
+  // steht in den verschlüsselten Einstellungen (nicht beim Techniker), damit Kollegen ihn nicht lesen können
+  const stundensatzVon = (k) => { const x = Number((einst().saetze_techniker || {})[k] ?? (S.techniker[k] || {}).stundensatz); return Number.isFinite(x) && x > 0 ? x : null; };
   const einstFuer = (k) => ({ ...einst(), ...(stundensatzVon(k) ? { stundensatz: stundensatzVon(k) } : {}) });
   const saetzeVon = (r, k) => ({ ...einstFuer(k || (r && r.techniker)), ...(r && r.saetze ? r.saetze : {}) });
   const kurznameFuer = (r, k) => (r && typeof r.kurzname === "string" ? r.kurzname : kurzname(k));
@@ -2078,7 +2088,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
 
   async function csvSpeichern() {
     const zeilen = Object.values(S.rechnungen).sort((a, b) => (a.nummer < b.nummer ? -1 : 1));
-    const feld = (x) => { const s = String(x ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    const feld = csvFeld;
     const komma = (x) => Number(x || 0).toFixed(2).replace(".", ",");
     const ibs = String(einst().empfaenger || "").split("\n")[0];
     const csv = [["Rechnungsnummer", "Rechnungsdatum", "Kunde", "Techniker", "Kalenderwoche", "Leistungszeitraum", "Netto", "MwSt", "Brutto",
@@ -3192,7 +3202,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     }).join("");
 
     // Urlaub und Krankheit
-    const darfLoeschen = (x) => S.kannSchreiben && (istAdmin() || (S.rolle === "techniker" && x.techniker === S.meinK));
+    const darfLoeschen = (x) => S.kannSchreiben && (istAdmin() || (S.rolle === "techniker" && x.techniker === S.meinK && x.angelegt_von === S.ich.id));
     const abwListe = ks.flatMap((k) => abwesenheitenVon(k)).filter((x) => {
       const v = datumOderNull(x.von), b = datumOderNull(x.bis);
       return v && b && v <= letzter && b >= erster;
@@ -3319,7 +3329,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       zeilen.push(["Summe", "", name(k), "", "", z(s.ist), z(s.soll), z(s.diff),
         [s.urlaub ? `Urlaub ${tageText(s.urlaub)}` : "", s.krank ? `krank ${tageText(s.krank)}` : ""].filter(Boolean).join(", "), "", ""]);
     }
-    const feld = (x) => { const s2 = String(x ?? ""); return /[;"\n]/.test(s2) ? `"${s2.replace(/"/g, '""')}"` : s2; };
+    const feld = csvFeld;
     const csv = [["Datum", "Wochentag", "Mitarbeiter", "Beginn", "Ende", "Stunden", "Soll", "Differenz", "Urlaub/Krank/Feiertag", "Aufträge", "Hinweis"], ...zeilen]
       .map((zeile) => zeile.map(feld).join(";")).join("\r\n");
     const monat = `${kal.monat.getUTCFullYear()}-${String(kal.monat.getUTCMonth() + 1).padStart(2, "0")}`;
@@ -3993,7 +4003,7 @@ Regeln:
       const id = b.dataset.id;
       if (a === "abwesenheit-loeschen") {
         const x = S.abwesenheiten[id];
-        if (!x || (!istAdmin() && x.techniker !== S.meinK)) { melde("Diesen Eintrag kann nur ein Admin löschen.", true); return; }
+        if (!x || (!istAdmin() && (x.techniker !== S.meinK || x.angelegt_von !== S.ich.id))) { melde("Diesen Eintrag kann nur ein Admin löschen.", true); return; }
       }
       if (a === "kosten-loeschen") {
         const x = S.kosten[id];
@@ -4108,8 +4118,11 @@ Regeln:
         if (soll && K.tagessoll(soll) !== Number(soll.replace(",", "."))) throw new Error("Bitte beim Tagessoll eine Zahl zwischen 0 und 24 eingeben, z. B. 8.");
         let stundensatz = null;
         if (wert("stundensatz")) { try { stundensatz = K.betrag(wert("stundensatz")); } catch { throw new Error("Bitte beim Stundensatz einen Betrag wie 40 oder 22,50 eingeben."); } }
-        await schreibe(() => S.db.doc(`techniker/${k}`).set({ ...S.techniker[k], name: wert("name"), kurzname: wert("kurzname"), aliase,
-          tagessoll: K.tagessoll(soll), soll_ab: sollAb, stundensatz }), "Gespeichert. Neue Rechnungen nutzen den Stundensatz; bestehende über „Neu erstellen“.");
+        await schreibe(async () => {
+          await einstellungenAendern((x) => ({ ...x, saetze_techniker: { ...(x.saetze_techniker || {}), [k]: stundensatz } }));
+          const { stundensatz: _alt, ...rest } = S.techniker[k];
+          await S.db.doc(`techniker/${k}`).set({ ...rest, name: wert("name"), kurzname: wert("kurzname"), aliase, tagessoll: K.tagessoll(soll), soll_ab: sollAb });
+        }, "Gespeichert. Neue Rechnungen nutzen den Stundensatz; bestehende über „Neu erstellen“.");
       } else if (art === "kosten") {
         let betrag, menge;
         try { betrag = K.betrag(wert("betrag")); menge = K.betrag(wert("menge") || "1"); }
@@ -4349,6 +4362,17 @@ Regeln:
   }
 
   const unverschluesselt = new Set();
+  /** Früher stand der Stundensatz beim Techniker (für alle lesbar): einmalig in die Einstellungen umziehen */
+  let saetzeUmgezogen = false;
+  async function saetzeUmziehen() {
+    const alt = Object.entries(S.techniker).filter(([, t]) => t && "stundensatz" in t);
+    if (saetzeUmgezogen || !alt.length || !S.kannSchreiben || S.unlesbar.has("einstellungen/app")) return;
+    saetzeUmgezogen = true;
+    try {
+      await einstellungenAendern((x) => ({ ...x, saetze_techniker: { ...Object.fromEntries(alt.map(([k, t]) => [k, t.stundensatz])), ...(x.saetze_techniker || {}) } }));
+      for (const [k, { stundensatz: _alt, ...rest }] of alt) await S.db.doc(`techniker/${k}`).set(rest);
+    } catch (e) { console.warn("Stundensätze nicht umgezogen", e); }
+  }
   async function nachverschluesseln(pfad, daten) {
     // Alte Daten aus der Zeit vor der Anmeldung einmalig verschlüsseln
     if (!S.schluessel || !S.kannSchreiben || unverschluesselt.has(pfad)) return;
@@ -4380,7 +4404,7 @@ Regeln:
       try { S.einstRoh = snap.exists ? await entschluesseln(roh) : {}; S.unlesbar.delete("einstellungen/app"); }
       catch { S.einstRoh = {}; S.unlesbar.add("einstellungen/app"); }
       if (snap.exists && !roh.enc) nachverschluesseln("einstellungen/app", roh);
-      S.geladen.add("einst"); planeRender();
+      S.geladen.add("einst"); planeRender(); saetzeUmziehen();
     }, fehler);
     db.doc("einstellungen/export").onSnapshot(async (snap) => {
       try { S.exportStand = snap.exists ? await entschluesseln(snap.data()) : null; } catch { S.exportStand = null; }

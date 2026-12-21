@@ -497,6 +497,8 @@
   window.PLATTFORM = Object.freeze({
     name: "extern",
     blobPfad: BLOB,
+    bibliotheken: Object.freeze(Object.fromEntries(Object.entries({ pdf: "pdf.min.js", worker: "pdf.worker.min.js", jspdf: "jspdf.umd.min.js", jszip: "jszip.min.js" })
+      .map(([k, f]) => [k, new URL(`vendor/lib/${f}`, document.baseURI).href]))),
     zugaenge: true,
     speicherText: "Die Daten liegen auf dem Server der App (Supabase, Frankfurt) und sind auf allen Geräten gleich. Rechnungen und Einstellungen sind zusätzlich verschlüsselt.",
     passwortVorschlag,

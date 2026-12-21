@@ -29,7 +29,11 @@ async function datei(id) {
     if (!token) break;
     const r = await fetch(`${KONF.url}/storage/v1/object/authenticated/dateien/${id}`, { headers: { Authorization: `Bearer ${token}`, apikey: KONF.anonKey } });
     if ([400, 401, 403].includes(r.status) && !versuch) continue; // Anmeldung abgelaufen: frische holen
-    return new Response(r.body, { status: r.status, headers: { "Content-Type": r.headers.get("Content-Type") || "application/octet-stream", "Cache-Control": "private, max-age=3600" } });
+    // nur Bilder und PDF anzeigen; alles andere (z. B. SVG mit Skript) höchstens herunterladen, nie im Namen der App ausführen
+    const typ = (r.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+    const erlaubt = !r.ok || ["application/pdf", "image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"].includes(typ);
+    return new Response(r.body, { status: r.status, headers: { "Content-Type": erlaubt && r.ok ? typ : "application/octet-stream", "X-Content-Type-Options": "nosniff",
+      ...(erlaubt ? {} : { "Content-Disposition": "attachment" }), "Cache-Control": "private, max-age=3600" } });
   }
   return new Response("Bitte die App öffnen und anmelden, dann den Link erneut antippen.", { status: 401, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
