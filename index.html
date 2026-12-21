@@ -380,7 +380,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .mo-zahlen b { font-size: 1.02rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 380px) { .mo-zahlen > div { padding: 9px 8px; } .mo-zahlen b { font-size: .94rem; } }
 
-#meldung { position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 20; max-width: min(520px, calc(100vw - 32px)); background: rgb(29 29 31 / .92); color: #f5f5f7; border-radius: 980px; padding: 12px 20px; font-size: .92rem; box-shadow: 0 10px 30px rgb(0 0 0 / .25); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+#meldung { position: fixed; left: 50%; bottom: calc(26px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 20; max-width: min(520px, calc(100vw - 32px)); background: rgb(29 29 31 / .92); color: #f5f5f7; border-radius: 18px; padding: 12px 20px; font-size: .92rem; cursor: pointer; max-height: 50vh; overflow-y: auto; box-shadow: 0 10px 30px rgb(0 0 0 / .25); -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
 #meldung.fehler { background: var(--rot); color: #fff; }
 .leer { text-align: center; padding: 40px 22px; display: grid; gap: 10px; justify-items: center; }
 .leer h2 { font-size: 1.5rem; }
@@ -1081,11 +1081,25 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const FRAME_UNTEN = 276.1;
   const SUMMEN_OBEN = 238.8;
 
-  function rechnungPdf(JsPDF, meta, einst, logo) {
+  /** schriften: {normal, bold} als Base64-TTF (Liberation Sans, gleiche Maße wie Helvetica) – nötig für ş, ı, ğ … */
+  function rechnungPdf(JsPDF, meta, einst, logo, schriften = null) {
     const doc = new JsPDF({ unit: "mm", format: "a4", compress: true });
+    let familie = "helvetica";
+    if (schriften && schriften.normal && schriften.bold) {
+      for (const [stil, daten] of Object.entries({ normal: schriften.normal, bold: schriften.bold })) {
+        doc.addFileToVFS(`bh-${stil}.ttf`, daten); doc.addFont(`bh-${stil}.ttf`, "bh", stil);
+      }
+      familie = "bh";
+    } else {
+      // Helvetica kennt nur westeuropäische Zeichen: lieber „Isik“ als Zeichensalat
+      const ersatz = { "ı": "i", "İ": "I", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D" };
+      const glatt = (t) => String(t).replace(/[\u0100-\u024f]/g, (c) => ersatz[c] || c.normalize("NFD").replace(/[\u0300-\u036f]/g, ""));
+      const zeichne = doc.text.bind(doc);
+      doc.text = (t, ...r) => zeichne(Array.isArray(t) ? t.map(glatt) : glatt(t), ...r);
+    }
     doc.setProperties({ title: `Rechnung ${meta.nummer}`, author: einst.firma_name || "" });
 
-    const schrift = (groesse, fett) => { doc.setFont("helvetica", fett ? "bold" : "normal"); doc.setFontSize(groesse); };
+    const schrift = (groesse, fett) => { doc.setFont(familie, fett ? "bold" : "normal"); doc.setFontSize(groesse); };
     const text = (x, oben, s, groesse, fett = false, ausrichtung = "left") => {
       schrift(groesse, fett);
       doc.text(String(s), x, oben + ASC * groesse * PT, { align: ausrichtung });
@@ -1133,7 +1147,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
     text(19.1, 56.8, absender, 7);
     schrift(7, false);
     linie(19.1, 59.0, 19.1 + doc.getTextWidth(absender), 59.0);
-    String(meta.empfaenger ?? einst.empfaenger ?? "").split("\n").forEach((z, i) => text(19.1, 63.5 + i * 4.05, z, 10));
+    String(meta.empfaenger ?? einst.empfaenger ?? "").split("\n")
+      .forEach((z, i, alle) => text(19.1, 63.5 + i * Math.min(4.05, 22 / alle.length), z, alle.length > 5 ? 8.5 : 10)); // lange Adressen enger
     linie(2.9, 99.8, 9.9, 99.8, 0.3); // Falzmarke
     text(X_TEXT, 86.8, `Rechnung ${meta.nummer}`, 12, true);
     text(X_RECHTS, 87.5, `Datum: ${meta.datum}`, 10, false, "right");
@@ -1165,11 +1180,18 @@ select { max-width: 100%; text-overflow: ellipsis; }
       const zw = ohneZw ? [] : umbrechen(g.titel ? `Zwischensumme ${g.titel}` : "Zwischensumme", ZW_BREITE, 10, true);
       const kopfHoehe = kopf.length ? (kopf.length - 1) * 4.94 + 4.55 : -2.5;
       const hoeheBis = (start) => start + kopfHoehe + zeilen.reduce((s, z) => s + z.hoehe, 0) + 1.11 + Math.max(0, zw.length - 1) * 4.02 + 3.6;
-      if (hoeheBis(y) > FRAME_UNTEN) y = folgeseite(laufend);
+      // Passt die Gruppe ganz auf eine neue Seite, beginnt sie dort; sonst wird sie zwischen den Zeilen geteilt
+      const passtAllein = hoeheBis(34.2) <= FRAME_UNTEN;
+      const platzFuerAnfang = y + kopfHoehe + zeilen.slice(0, 2).reduce((s, z) => s + z.hoehe, 0) <= FRAME_UNTEN;
+      // (die erste Gruppe beginnt immer auf Seite 1, damit sie nicht leer bleibt)
+      if (hoeheBis(y) > FRAME_UNTEN && ((passtAllein && g !== meta.gruppen[0]) || !platzFuerAnfang)) y = folgeseite(laufend);
+      let teilsumme = laufend;
 
       kopf.forEach((z, i) => text(X_TEXT, y + i * 4.94, z, 12, true));
       let zeile = y + kopfHoehe;
       for (const { p, beschr, hoehe } of zeilen) {
+        if (zeile + hoehe > FRAME_UNTEN) zeile = folgeseite(teilsumme);
+        teilsumme = runden(teilsumme + p.gesamt);
         text(X_TEXT, zeile + 1.0, p.nr, 10);
         beschr.forEach((b, i) => text(32.1, zeile + 1.09 + i * 10.6 * PT, b, 9, true));
         text(141.4, zeile + 1.0, zahlGenau(p.einzelpreis), 10, false, "right");
@@ -1179,6 +1201,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       }
       laufend = runden(laufend + g.summe);
       if (ohneZw) { y = zeile + 9.2 - 1.11; continue; }
+      if (zeile + 1.11 + Math.max(0, zw.length - 1) * 4.02 + 3.6 > FRAME_UNTEN) zeile = folgeseite(teilsumme);
       linie(T_LINKS, zeile, T_RECHTS, zeile);
       zw.forEach((z, i) => text(X_TEXT, zeile + 1.11 + i * 4.02, z, 10, true));
       text(X_RECHTS, zeile + 1.11, `€ ${zahl(g.summe)}`, 10, true, "right");
@@ -1195,7 +1218,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     text(129.3, 252.2, "Gesamtbetrag €", 10, true); text(X_RECHTS, 252.2, zahl(meta.brutto), 10, true, "right");
     linie(128.3, 256.05, T_RECHTS, 256.05);
     linie(128.3, 256.4, T_RECHTS, 256.4);
-    text(T_LINKS, 262.5, meta.zahlungstext ?? einst.zahlungstext ?? "", 9, true);
+    umbrechen(meta.zahlungstext ?? einst.zahlungstext ?? "", T_RECHTS - T_LINKS - 6.4, 9, true).slice(0, 2).forEach((z, i) => text(T_LINKS, 262.5 + i * 3.53, z, 9, true));
     const verwendung = umbrechen('Bei Überweisung mittels Internet-Banking tragen Sie bitte im Feld "Verwendungszweck" die Rechnungsnummer ein.',
       T_RECHTS - T_LINKS - 6.4, 9, true);
     verwendung.forEach((z, i) => text(T_LINKS, 269.9 + i * 3.53, z, 9, true));
@@ -1211,10 +1234,10 @@ select { max-width: 100%; text-overflow: ellipsis; }
     for (let s = 1; s <= seiten; s++) {
       doc.setPage(s);
       doc.setFontSize(10);
-      const breite = teile.reduce((b, [f, t]) => { doc.setFont("helvetica", f); return b + doc.getTextWidth(t); }, 0);
+      const breite = teile.reduce((b, [f, t]) => { doc.setFont(familie, f); return b + doc.getTextWidth(t); }, 0);
       let x = MITTE - breite / 2;
       for (const [f, t] of teile) {
-        doc.setFont("helvetica", f);
+        doc.setFont(familie, f);
         doc.text(t, x, 278.3 + ASC * 10 * PT);
         x += doc.getTextWidth(t);
       }
@@ -1330,9 +1353,11 @@ select { max-width: 100%; text-overflow: ellipsis; }
    */
   function belegAusText(text) {
     // „195, 20“ (Lücke nach dem Komma) liest die Texterkennung oft – zusammenziehen
-    const zeilen = String(text || "").split(/\r?\n/).map((z) => z.replace(/\s+/g, " ").replace(/(\d), (\d{2})(?!\d)/g, "$1,$2").trim()).filter(Boolean);
+    const zeilen = String(text || "").split(/\r?\n/).map((z) => z.replace(/\s+/g, " ").replace(/(\d)([,.]) (\d{2})(?!\d|[.,]\d)/g, "$1$2$3").trim()).filter(Boolean);
     const alles = zeilen.join("\n");
-    const art = /hotel|übernacht|uebernacht|logis|anreise|abreise|zimmer|pension|gasthof/i.test(alles) ? "hotel"
+    const art = /tankstelle|\baral\b|\bshell\b|\besso\b|\bjet\b|totalenergies|super e(?:5|10)|\bdiesel\b/i.test(alles) ? "sonstiges"
+      : /hotel|übernacht|uebernacht|\blogis\b|anreise|abreise|\barrival\b|\bzimmer(?:nr|preis)?\b|\bpension\b|gasthof/i.test(alles) ? "hotel"
+      : /baumarkt|bauhaus|hornbach|\bobi\b|\btoom\b|hagebau/i.test(alles) ? "material"
       : /park(haus|schein|platz|ticket|gebühr|gebuehr|en\b|dauer|zeit)|apcoa|contipark|q-park|tiefgarage/i.test(alles) ? "parken"
       : /baumarkt|bauhaus|hornbach|\bobi\b|toom|hagebau|globus|elektro|conrad|würth|wuerth|werkzeug|material/i.test(alles) ? "material" : "sonstiges";
     // Beträge: 1.234,56 / 63,70 / 4.50 (Punkt nur mit genau zwei Stellen und nicht als Datum)
@@ -1356,9 +1381,20 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const nachtTreffer = /(\d{1,2})\s*(?:x\s*)?(?:nächte|naechte|nacht|übernachtung(?:en)?|uebernachtung(?:en)?)/i.exec(alles);
     const naechte = art !== "hotel" ? null : nachtTreffer ? Number(nachtTreffer[1]) : anreise && abreise ? tageZwischen(anreise, abreise) : null;
     // Summe: größter Betrag in einer Summenzeile, sonst der größte Betrag überhaupt
-    const SUMME = /gesamt|summe|total|endbetrag|rechnungsbetrag|zu zahlen|zahlbetrag|betrag|brutto/i, NICHT = /netto|mwst|mehrwert|ust|steuer|zwischensumme|rückgeld|rueckgeld|gegeben/i;
-    const summen = zeilen.filter((z) => SUMME.test(z) && !NICHT.test(z)).flatMap(betraege);
-    const alle = zeilen.flatMap(betraege);
+    // Kein Rechnungsbetrag: Bargeld und Wechselgeld, Kaution, Höchstsatz, Rabatt, Steuerzeilen, Preis je Liter
+    const NIE = /rückgeld|rueckgeld|wechselgeld|zurück|zurueck|gegeben|\bbar\b|kaution|deposit|höchst|hoechst|maximal|ersparnis|rabatt|gespart|vor rabatt|limit|eur\s?\/\s?l|zwischensumme/i;
+    const STEUER = /netto|mwst|mehrwert|\bust\b|umsatzsteuer|steuer|\bvat\b/i;
+    const ZAHLEN = /zu zahlen|zahlbetrag|endbetrag|rechnungsbetrag|gesamtbetrag|gesamtsumme|gesamt brutto|grand total|bezahlt/i;
+    const SUMME = /gesamt|summe|total|betrag|brutto|gebühr|gebuehr/i;
+    const gut = zeilen.filter((z) => !NIE.test(z));
+    // „Summe inkl. MwSt 24,49“ ist die Summe; „MwSt 19% 3,91“ und „Gesamt netto“ nicht
+    const ohneSteuer = (z) => !STEUER.test(z.replace(/(inkl|einschl|incl)\.?\s*(der\s*)?(gesetzl\.?\s*)?(\d+\s?%\s*)?(mwst|ust|vat|mehrwertsteuer)\.?/i, ""));
+    const ganze = (z) => { const m = /(?:^|\s)(\d{1,4})\s?(?:EUR|€)(?:\s|$)|(?:EUR|€)\s?(\d{1,4})(?:\s|$)/i.exec(z); return m && !betraege(z).length ? [Number(m[1] || m[2])] : []; }; // „3 EUR“
+    const werte = (re) => gut.filter((z) => re.test(z) && ohneSteuer(z)).flatMap((z) => [...betraege(z), ...ganze(z)]);
+    const sicher = werte(ZAHLEN);
+    const summen = sicher.length ? sicher : werte(SUMME);
+    const alle = gut.filter(ohneSteuer).flatMap((z) => [...betraege(z), ...ganze(z)]);
+    const mehrdeutig = new Set(summen).size > 1;
     // ohne Summenzeile: der größte Betrag, der zweimal vorkommt (Summe und Zahlung), sonst der größte
     const doppelt = alle.filter((x, i) => alle.indexOf(x) !== i);
     const summe = summen.length ? Math.max(...summen) : doppelt.length ? Math.max(...doppelt) : alle.length ? Math.max(...alle) : null;
@@ -1389,7 +1425,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       art, haendler: zeilen[0] || "", belegnummer: null, datum: daten[0] || null, anreise, abreise, naechte,
       fruehstueck: art === "hotel" ? /frühstück|fruehstueck|breakfast/i.test(alles) : null, gast, auftragsnummer_handschriftlich: null,
       posten, summe_brutto: summe, mwst_tabelle: passt ? tabelle : [], lesbar: summe !== null && daten.length > 0,
-      hinweis: "Auf dem Gerät gelesen (ohne Claude) – bitte Betrag, Datum und Zuordnung prüfen.",
+      hinweis: `Auf dem Gerät gelesen (ohne Claude) – bitte Betrag, Datum und Zuordnung prüfen.${mehrdeutig ? ` Auf dem Beleg stehen mehrere Summen: ${[...new Set(summen)].map((x) => `${zahl(x)} €`).join(", ")}.` : ""}`,
     };
   }
 
@@ -1792,12 +1828,16 @@ select { max-width: 100%; text-overflow: ellipsis; }
   let meldungTimer = 0;
   function melde(text, fehler = false) {
     const el = $("#meldung");
+    const dialog = $("#dialog");
+    const ort = dialog.open ? dialog : document.body; // ein offenes Fenster liegt über allem anderen
+    if (el.parentElement !== ort) ort.appendChild(el);
     el.textContent = text;
     el.className = fehler ? "fehler" : "";
     el.hidden = false;
     clearTimeout(meldungTimer);
-    meldungTimer = setTimeout(() => { el.hidden = true; }, fehler ? 7000 : 3500);
+    meldungTimer = setTimeout(() => { el.hidden = true; }, fehler ? 20000 : 4000);
   }
+  document.addEventListener("click", (ev) => { if (ev.target.id === "meldung") ev.target.hidden = true; });
 
   /** CSV-Feld; Texte wie „=HYPERLINK(…)“ dürfen in Excel nicht als Formel laufen */
   function csvFeld(x) {
@@ -1819,6 +1859,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   async function pdfjs() { await ladeSkript(CDN.pdf); await ladeSkript(CDN.worker); return window.pdfjsLib; }
   async function jsPDF() { await ladeSkript(CDN.jspdf); return window.jspdf.jsPDF; }
 
+  let schreibFehler = false;
   async function schreibe(fn, erfolg) {
     if (!S.db) { melde("Speichern ist hier nicht möglich – bitte die App in claude.ai öffnen.", true); return false; }
     try {
@@ -1827,10 +1868,12 @@ select { max-width: 100%; text-overflow: ellipsis; }
       return true;
     } catch (e) {
       console.error(e);
+      schreibFehler = true;
       const code = e && e.code;
       melde(code === "invalid_argument" ? "Keine Berechtigung zum Ändern – du kannst die Daten nur ansehen."
         : code === "quota_exceeded" ? "Der Speicher ist voll. Bitte alte Auftragszettel oder Rechnungen löschen."
-        : `Speichern fehlgeschlagen: ${e && e.message ? e.message : e}`, true);
+        : /failed to fetch|networkerror|load failed/i.test(String(e && e.message)) ? "Nicht gespeichert: keine Verbindung zum Server. Bitte Internet prüfen und noch einmal versuchen."
+        : `Nicht gespeichert: ${e && e.message ? e.message : e}`, true);
       return false;
     }
   }
@@ -1847,7 +1890,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return Object.entries(S.zettel).filter(([, z]) => z.techniker === k || (z.zeilen || []).some((r) => namen.has(K.normName(r.techniker))));
   }
   /** {Schlüssel im Einsatz (Dateiname) → [Dokument-ID, Zettel]} */
-  function zettelIndexVon(k) {
+  const zettelIndexVon = gemerkt(["techniker", "zettel"], (k) => zettelIndexRechnen(k));
+  function zettelIndexRechnen(k) {
     const index = {};
     for (const [id, z] of zettelVon(k).sort(([a], [b]) => (a < b ? -1 : 1))) {
       const key = z.datei && !index[z.datei] ? z.datei : id;
@@ -1880,11 +1924,29 @@ select { max-width: 100%; text-overflow: ellipsis; }
       einsaetze: Object.entries(S.einsaetze).filter(([, x]) => x.techniker === k).map(([id, x]) => ({ ...x, id })),
     };
   }
-  function belegeVon(k, einsatz) {
-    return Object.entries(S.belege).filter(([, b]) => b.techniker === k && b.einsatz === einsatz)
-      .sort(([, a], [, b]) => String(a.erstellt).localeCompare(String(b.erstellt)));
+  /** Ergebnis je Schlüssel merken, bis der Server eine der Sammlungen neu liefert (sie werden immer ganz ersetzt) */
+  function gemerkt(sammlungen, rechne) {
+    let stand = [], werte = new Map();
+    return (k) => {
+      const jetzt = sammlungen.map((n) => S[n]);
+      if (jetzt.some((x, i) => x !== stand[i])) { stand = jetzt; werte = new Map(); }
+      if (!werte.has(k)) werte.set(k, rechne(k));
+      return werte.get(k);
+    };
   }
-  function einsaetzeVon(k) {
+  const belegeNachEinsatz = gemerkt(["belege"], () => {
+    const erg = new Map();
+    for (const x of Object.entries(S.belege)) { const s = `${x[1].techniker}|${x[1].einsatz}`; if (!erg.has(s)) erg.set(s, []); erg.get(s).push(x); }
+    for (const l of erg.values()) l.sort(([, a], [, b]) => String(a.erstellt).localeCompare(String(b.erstellt)));
+    return erg;
+  });
+  const belegeVon = (k, einsatz) => belegeNachEinsatz("alle").get(`${k}|${einsatz}`) || [];
+  const einsaetzeGemerkt = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => einsaetzeRechnen(k));
+  const einsaetzeVon = (k) => [...einsaetzeGemerkt(k)];
+  const wochenGemerkt = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => K.wochen(einsaetzeGemerkt(k)));
+  const einsaetzeInWoche = (k, woche) => [...(wochenGemerkt(k)[woche] || [])];
+  const arbeitstageVon = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => K.arbeitstage(einsaetzeGemerkt(k)));
+  function einsaetzeRechnen(k) {
     const t = S.techniker[k];
     if (!t) return [];
     const index = Object.fromEntries(Object.entries(zettelIndexVon(k)).map(([key, [, z]]) => [key, z]));
@@ -2004,7 +2066,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
 
   function rechnungErstellen(k, woche) { return nacheinander(() => rechnungErstellenJetzt(k, woche)); }
   async function rechnungErstellenJetzt(k, woche) {
-    const liste = einsaetzeVon(k).filter((e) => e.woche === woche);
+    const liste = einsaetzeInWoche(k, woche);
     if (!liste.length) throw new Error(`Keine Einsätze in ${wocheText(woche)}`);
     const gesehen = rechnungFuer(k, woche);
     const alt = gesehen ? await rechnungFrisch(gesehen.nummer, gesehen.version || 1) : null;
@@ -2037,9 +2099,22 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return S.logo && S.logo.daten ? { daten: S.logo.daten, format: S.logo.format || "JPEG", breite: S.logo.breite, hoehe: S.logo.hoehe } : null;
   }
 
+  /** Schriften mit türkischen Buchstaben (nur eigenständige Version); ohne sie ersetzt kern.js die Zeichen */
+  let schriftenGeladen = null;
+  async function pdfSchriften() {
+    const quelle = window.PLATTFORM && window.PLATTFORM.schriften;
+    if (!quelle) return null;
+    if (!schriftenGeladen) {
+      const holen = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error(`Schrift ${r.status}`); return b64(await r.arrayBuffer()); };
+      schriftenGeladen = Promise.all([holen(quelle.normal), holen(quelle.bold)]).then(([normal, bold]) => ({ normal, bold }));
+      schriftenGeladen.catch(() => { schriftenGeladen = null; });
+    }
+    return schriftenGeladen.catch((e) => { console.warn(e); return null; });
+  }
+
   async function pdfVon(meta) {
     const Pdf = await jsPDF();
-    return K.rechnungPdf(Pdf, meta, einst(), await logoDaten());
+    return K.rechnungPdf(Pdf, meta, einst(), await logoDaten(), await pdfSchriften());
   }
 
   async function vorschau(nummer, entwurfMeta = null) {
@@ -2125,6 +2200,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         for (let i = 1; i <= doc.numPages; i++) seiten.push((await (await doc.getPage(i)).getTextContent()).items);
         const z = K.parseText(K.textAusSeiten(seiten), datei.name);
         const drauf = technikerAufZettel(z);
+        if (!z.zeilen.length && !z.auftrags_nr) throw new Error("Kein lesbarer Text – vermutlich ein Scan oder Foto. Bitte die Original-PDF von ibs hochladen.");
         if (!istAdmin() && !drauf.includes(k)) throw new Error("Du stehst nicht auf diesem Auftragszettel – bitte nur eigene Zettel hochladen.");
         for (const x of drauf) if (x !== k) kollegen.add(S.techniker[x].name);
         for (const n of unbekannteNamen(z)) fremdeNamen.add(n);
@@ -2197,6 +2273,13 @@ select { max-width: 100%; text-overflow: ellipsis; }
 
   let renderGeplant = false;
   let renderAufgeschoben = false;
+  // Finger oder Maustaste liegt gerade auf der Seite: erst nach dem Klick neu zeichnen, sonst verschwindet der Knopf darunter
+  let gedrueckt = false, losTimer = 0;
+  document.addEventListener("pointerdown", () => { gedrueckt = true; clearTimeout(losTimer); }, true);
+  for (const x of ["pointerup", "pointercancel"]) document.addEventListener(x, () => {
+    clearTimeout(losTimer);
+    losTimer = setTimeout(() => { gedrueckt = false; if (renderAufgeschoben) { renderAufgeschoben = false; planeRender(); } }, 250);
+  }, true);
   function planeRender() {
     if (renderGeplant) return;
     renderGeplant = true;
@@ -2204,7 +2287,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       renderGeplant = false;
       const aktiv = document.activeElement;
       // Nicht neu zeichnen, während jemand tippt – sonst geht die Eingabe verloren
-      if (aktiv && $("#app").contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName) && aktiv.type !== "file") {
+      if (gedrueckt || (aktiv && $("#app").contains(aktiv) && /^(INPUT|TEXTAREA|SELECT)$/.test(aktiv.tagName) && aktiv.type !== "file")) {
         renderAufgeschoben = true;
         return;
       }
@@ -2213,13 +2296,41 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
   document.addEventListener("focusout", () => { if (renderAufgeschoben) { renderAufgeschoben = false; setTimeout(planeRender, 0); } });
 
+  /** Getippte, noch nicht gespeicherte Werte überstehen das Neuzeichnen (Schlüssel: id des Feldes) */
+  function eingabenSichern(app) {
+    const erg = [];
+    for (const el of app.querySelectorAll("input[id], textarea[id], select[id]")) {
+      if (["file", "submit", "button"].includes(el.type) || el.matches("[data-e], [data-kal-techniker], [data-zugang]")) continue;
+      const form = el.closest("form[data-form]");
+      if (!form || form.dataset.fertig) continue;
+      const kz = `${form.dataset.form}|${form.dataset.techniker || ""}|${form.dataset.einsatz || ""}`;
+      if (el.type === "checkbox" || el.type === "radio") { if (el.checked !== el.defaultChecked) erg.push([el.id, kz, null, el.checked]); }
+      else if (el.tagName === "SELECT") { const std = [...el.options].findIndex((o) => o.defaultSelected); if (el.selectedIndex !== Math.max(0, std)) erg.push([el.id, kz, el.value, null]); }
+      else if (el.value !== el.defaultValue) erg.push([el.id, kz, el.value, null]);
+    }
+    return erg;
+  }
+  function eingabenZurueck(app, werte) {
+    for (const [id, kz, wert, an] of werte) {
+      const el = document.getElementById(id);
+      const form = el && app.contains(el) && el.closest("form[data-form]");
+      if (!form || `${form.dataset.form}|${form.dataset.techniker || ""}|${form.dataset.einsatz || ""}` !== kz) continue;
+      if (an !== null) el.checked = an; else el.value = wert;
+    }
+  }
+
+  let letzteAnsicht = "";
   function render() {
     const v = ansicht();
+    const schluesselAnsicht = `${v.name}|${v.k || v.nummer || ""}`;
+    if (v.name !== "frei" && S.entwurf && S.entwurf.nummer) { S.entwurf = null; S.entwurfFehler = null; } // Bearbeiten verlassen = verwerfen
     for (const a of document.querySelectorAll("[data-reiter]")) {
       const aktiv = a.dataset.reiter === (v.name === "techniker" ? "uebersicht" : v.name === "frei" ? "rechnungen" : v.name);
       if (aktiv) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
     const app = $("#app");
+    const werte = schluesselAnsicht === letzteAnsicht ? eingabenSichern(app) : [];
+    letzteAnsicht = schluesselAnsicht;
     navigation();
     if (S.ohneDb) { app.innerHTML = ansichtOhneDb(); return; }
     if (!S.rolle) return; // Ladezustand bleibt stehen
@@ -2241,6 +2352,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         <p><a class="knopf zweit" href="#einstellungen">Einstellungen</a> <a class="knopf zweit" href="#uebersicht">Techniker</a></p></section>`;
     }
     for (const d of app.querySelectorAll("details[data-key]")) d.open = S.offeneDetails.has(d.dataset.key);
+    eingabenZurueck(app, werte);
   }
 
   /** Verschlüsselte Dokumente, die sich nicht öffnen lassen: nichts überschreiben, nicht neu abrechnen */
@@ -2418,15 +2530,22 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const e = einstFuer(k);
     const h = heute();
     const hTag = Date.UTC(h.getFullYear(), h.getMonth(), h.getDate());
-    const wochen = Object.entries(K.wochen(alle)).map(([woche, liste]) => {
+    // die letzten Wochen, dazu ältere, die noch nicht abgerechnet sind; der Rest auf Knopfdruck
+    const alleWochen = Object.entries(K.wochen(alle));
+    const zeigen = S.wochenMehr === k ? alleWochen : alleWochen.filter(([w], i) => i < 6 || (istAdmin() && !rechnungFuer(k, w)));
+    const verborgen = alleWochen.length - zeigen.length;
+    const wochen = zeigen.map(([woche, liste]) => {
       const [mo, so] = K.wocheZeitraum(woche);
       const r = rechnungFuer(k, woche);
       const daten = r ? K.rechnungsDaten(liste, saetzeVon(r), kurznameFuer(r, k)) : K.rechnungsDaten(liste, e, kurzname(k));
       const veraltet = r && !r.bearbeitet && K.rechnungGeaendert(r, daten);
+      // von Hand bearbeitet: nur melden, wenn sich seitdem die Zettel oder Kosten geändert haben
+      const nachgereicht = r && r.bearbeitet && r.signatur && daten.signatur !== r.signatur;
       const abgeschlossen = so < hTag;
       const neuMarke = `neu:${k}:${woche}`;
       const zs = r ? zahlungsstatus(r) : null;
       const status = !istAdmin() ? "" : r ? (veraltet ? `<span class="chip warn">Zettel geändert – neu erstellen?</span>`
+        : nachgereicht ? `<span class="chip warn">Rechnung ${esc(r.nummer)} · bearbeitet – Zettel oder Kosten seitdem geändert, bitte prüfen</span>`
         : `<span class="chip ${zs === "bezahlt" ? "gut" : zs === "ueberfaellig" ? "warn" : ""}">Rechnung ${esc(r.nummer)}${r.bearbeitet ? " · bearbeitet" : ""} · ${zs === "bezahlt" ? "bezahlt" : zs === "ueberfaellig" ? "überfällig" : "offen"}</span>`)
         : abgeschlossen ? `<span class="chip">noch nicht abgerechnet</span>` : `<span class="chip grau">Woche läuft noch</span>`;
       const busy = S.beschaeftigt.has(`r:${k}:${woche}`);
@@ -2445,7 +2564,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         ${liste.map((x) => einsatzKarte(k, x)).join("")}
         <div class="woche-fuss"><span>${esc(K.zahl(daten.stunden))} Std. · ${esc(String(Math.round(daten.km)))} km</span>${istAdmin() ? `<span>${esc(K.euro(daten.netto))} netto</span>` : ""}</div>
       </section>`;
-    }).join("");
+    }).join("") + (verborgen ? `<button class="knopf zweit" data-aktion="wochen-mehr" data-k="${esc(k)}">${verborgen} ältere Woche${verborgen > 1 ? "n" : ""} anzeigen</button>` : "");
     const admin = istAdmin();
     const zettel = zettelVon(k).sort(([, a], [, b]) => (a.datei < b.datei ? -1 : 1)).map(([id, z]) => {
       const von = z.techniker !== k && S.techniker[z.techniker] ? S.techniker[z.techniker].name : "";
@@ -2530,7 +2649,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const filterKnopf = (status, text) => `<button data-aktion="filter" data-status="${status}" aria-pressed="${f.status === status}">${text}</button>`;
     const techniker = Object.keys(S.techniker).sort((a, b) => S.techniker[a].name.localeCompare(S.techniker[b].name, "de"));
     const zeilen = liste.map((r) => {
-      const woche = !istFrei(r) && S.techniker[r.techniker] ? einsaetzeVon(r.techniker).filter((e) => e.woche === r.woche) : [];
+      const woche = !istFrei(r) && S.techniker[r.techniker] ? einsaetzeInWoche(r.techniker, r.woche) : [];
       const aktuell = woche.length ? K.rechnungsDaten(woche, saetzeVon(r), kurznameFuer(r, r.techniker)) : null;
       const veraltet = aktuell && K.rechnungGeaendert(r, aktuell);
       const st = zahlungsstatus(r);
@@ -2795,7 +2914,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     .replace(/[\\/:*?"<>|]/g, "-");
   function ordnerInhalt(r) {
     if (istFrei(r)) return { liste: [], zettel: [], belege: [], signatur: K.fingerabdruck(K.kanonisch([r.version || 1, r.erstellt || ""])) };
-    const liste = einsaetzeVon(r.techniker).filter((e) => e.woche === r.woche);
+    const liste = einsaetzeInWoche(r.techniker, r.woche);
     const index = zettelIndexVon(r.techniker);
     const schluessel = new Set(liste.map((e) => e.schluessel));
     const zettel = [...new Set(liste.flatMap((e) => e.dateien))].map((key) => index[key]).filter(Boolean)
@@ -3108,7 +3227,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   /** {k: {tage: arbeitstage(), abwesend: {datum: art}, soll: Tagessoll, ab: Beginn der Erfassung}} */
   function kalenderProK() {
     return Object.fromEntries(kalenderMitarbeiter().map((k) => {
-      const tage = K.arbeitstage(einsaetzeVon(k)), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
+      const tage = arbeitstageVon(k), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
       return [k, { tage, abwesend, soll: sollVon(k), ab: sollAbVon(k, tage) }];
     }));
   }
@@ -3856,6 +3975,7 @@ Regeln:
     if (a === "vorschau") { vorschau(b.dataset.nummer); return; }
     if (a === "pdf-speichern") { b.disabled = true; await pdfSpeichern(b.dataset.nummer); b.disabled = false; return; }
     if (a === "csv") { csvSpeichern(); return; }
+    if (a === "wochen-mehr") { S.wochenMehr = b.dataset.k; render(); return; }
     if (a === "kal-csv") { kalenderCsv(); return; }
     if (a === "beleg-ansehen") { belegDialog(b.dataset.id); return; }
     if (a === "vorschlag-ablegen") { vorschlagBeenden(); return; }
@@ -4077,6 +4197,9 @@ Regeln:
     const art = form.dataset.form;
     const knopf = form.querySelector("button:not([type=button])") || $(`[form="${form.id}"]`);
     if (knopf) knopf.disabled = true;
+    schreibFehler = false;
+    form.dataset.fertig = "";
+    let abgebrochen = false;
     try {
       if (art === "zugang-neu") {
         const P = window.PLATTFORM;
@@ -4105,9 +4228,13 @@ Regeln:
         if (b < v) throw new Error("„Bis“ liegt vor „Von“ – bitte die Daten prüfen.");
         if (b - v > 366 * 86400000) throw new Error("Bitte höchstens ein Jahr auf einmal eintragen.");
         const abwArt = K.ABWESENHEITEN[wert("art")] ? wert("art") : "urlaub";
+        const doppelt = abwesenheitenVon(k).find((x) => { const xv = datumOderNull(x.von), xb = datumOderNull(x.bis); return x.art === abwArt && xv && xb && xv <= b && xb >= v; });
+        if (doppelt) throw new Error(`${K.ABWESENHEITEN[abwArt]} ist in dieser Zeit schon eingetragen (${doppelt.von === doppelt.bis ? doppelt.von : `${doppelt.von} – ${doppelt.bis}`}).`);
         if (await schreibe(() => S.db.collection("abwesenheiten").add({ techniker: k, art: abwArt, von, bis, notiz: wert("notiz").slice(0, 200),
           erstellt: new Date().toISOString(), angelegt_von: S.ich.id }), `${K.ABWESENHEITEN[abwArt]} für ${S.techniker[k].name} eingetragen: ${von === bis ? von : `${von} – ${bis}`}.`)) {
           form.reset();
+          if (S.kalender) { S.kalender.monat = ersterDes(v); S.kalender.woche = K.wocheVon(v); }
+          planeRender();
         }
       } else if (art === "techniker-daten") {
         const k = form.dataset.techniker;
@@ -4172,14 +4299,19 @@ Regeln:
         }), "Einstellungen gespeichert.");
       }
     } catch (e) {
+      abgebrochen = true;
       melde(e.message || String(e), true);
     } finally {
+      // gespeichert: beim nächsten Neuzeichnen nicht wieder mit den alten Eingaben füllen
+      if (!abgebrochen && !schreibFehler) form.dataset.fertig = "1";
       if (knopf) knopf.disabled = false;
     }
   });
 
   document.addEventListener("input", (ev) => {
     const el = ev.target;
+    const offen = el.closest && el.closest("form[data-form]");
+    if (offen) delete offen.dataset.fertig;
     if (el.dataset && el.dataset.v && S.vorschlag && el.type !== "checkbox" && el.tagName !== "SELECT") {
       S.vorschlag.eintraege[+el.dataset.i][el.dataset.v] = el.value;
       return;
@@ -4277,8 +4409,8 @@ Regeln:
     }
   }
 
-  window.addEventListener("hashchange", () => { S.loeschBestaetigung = null; render(); window.scrollTo(0, 0); });
-  $("#dialog").addEventListener("click", (ev) => { if (ev.target === $("#dialog")) schliesseDialog(); });
+  window.addEventListener("hashchange", () => { S.loeschBestaetigung = null; schliesseDialog(); render(); window.scrollTo(0, 0); });
+  $("#dialog").addEventListener("click", (ev) => { if (ev.target === $("#dialog") && !$("#dialog form")) schliesseDialog(); });
   $("#dialog").addEventListener("close", () => { if (S.vorschlagFertig && S.vorschlag && !S.vorschlag.laeuft) vorschlagBeenden(); });
 
   // ---------- Start ----------
@@ -4306,7 +4438,14 @@ Regeln:
         S.geladen.add(name); rolleBestimmen();
       }, fehler);
     }
-    try { await schluesselLaden(); } catch (e) { console.error(e); }
+    // Eine gestörte Abfrage ist kein „kein Schlüssel“ – sonst stünde der Inhaber plötzlich vor „Noch kein Zugang“
+    for (let versuch = 0; ; versuch++) {
+      try { await schluesselLaden(); break; } catch (e) {
+        console.error(e);
+        if (versuch === 1) melde("Der Server antwortet gerade nicht. Die App versucht es weiter …", true);
+        await new Promise((r) => setTimeout(r, Math.min(15000, 2000 * (versuch + 1))));
+      }
+    }
     S.geladen.add("schluessel");
     rolleBestimmen();
   }

@@ -75,7 +75,8 @@
       const { data, error } = await sb.auth.signInWithPassword({ email, password: String(f.get("passwort") || "") });
       if (error) {
         // nur die Meldung zeigen – der Benutzername bleibt stehen
-        form.querySelector(".fehler").textContent = /invalid|credentials/i.test(error.message) ? "Benutzername oder Passwort stimmt nicht." : `Anmeldung nicht möglich: ${error.message}`;
+        form.querySelector(".fehler").textContent = /invalid|credentials/i.test(error.message) ? "Benutzername oder Passwort stimmt nicht."
+          : "Anmeldung gerade nicht möglich – der Server ist nicht erreichbar. Bitte Internet prüfen und gleich noch einmal versuchen.";
         knopf.disabled = false; knopf.textContent = "Anmelden";
         const pw = form.querySelector("#bh-passwort"); pw.value = ""; pw.focus();
         return;
@@ -122,8 +123,27 @@
   /** Ohne Sitzung: Anmeldemaske – oder die Ersteinrichtung, solange es noch keinen Inhaber gibt */
   async function ohneSitzung() {
     let start = null;
-    try { start = await zugang({ aktion: "start" }); } catch (e) { console.warn("Start", e); }
+    try { start = await mitZeitlimit(zugang({ aktion: "start" })); } catch (e) { console.warn("Start", e); serverWeg(ohneSitzung); return; }
     if (start && start.inhaber === false) erstMaske(); else anmeldeMaske();
+  }
+
+  // ---------- Server nicht erreichbar ----------
+  const mitZeitlimit = (p, ms = 12000) => Promise.race([p, new Promise((_, nein) => setTimeout(() => nein(new Error("Der Server antwortet nicht.")), ms))]);
+  /** Klare Seite statt endlosem Laden; versucht es von selbst weiter */
+  function serverWeg(nochmal) {
+    const offline = navigator.onLine === false;
+    zeige(`<section class="karte">${marke}
+      <h1>${offline ? "Kein Internet" : "Server nicht erreichbar"}</h1>
+      <p class="leise">${offline ? "Dein Gerät ist gerade nicht mit dem Internet verbunden." : "Der Server der App antwortet gerade nicht. Das kann nach einer längeren Pause passieren."}
+        <b>Eure Daten sind sicher</b> und du bleibst angemeldet.</p>
+      <button class="knopf" id="bh-nochmal">Erneut versuchen</button>
+      <p class="leise klein">Die App versucht es alle 20 Sekunden von selbst.${offline ? "" : " Dauert es länger als ein paar Minuten, sag bitte Kerem Bescheid: Der Server muss bei Supabase neu gestartet werden."}</p></section>`);
+    let fertig = false;
+    const los = () => { if (fertig) return; fertig = true; clearTimeout(timer); window.removeEventListener("online", los);
+      const k = schicht.querySelector("#bh-nochmal"); if (k) { k.disabled = true; k.textContent = "Einen Moment …"; } nochmal(); };
+    const timer = setTimeout(los, 20000);
+    window.addEventListener("online", los);
+    schicht.querySelector("#bh-nochmal").addEventListener("click", los);
   }
 
   async function funktion(name, body) {
@@ -131,8 +151,9 @@
     if (error) {
       let antwort = null;
       try { antwort = await error.context.json(); } catch { /* keine JSON-Antwort */ }
-      if (antwort) return { ...antwort, status: error.context.status };
-      throw new Error(error.message || "Server nicht erreichbar");
+      // nur eigene Antworten durchreichen – Fehlerseiten des Servers (z. B. bei einer Pause) sind keine Auskunft
+      if (antwort && (antwort.fehler || antwort.aktiv !== undefined)) return { ...antwort, status: error.context.status };
+      throw Object.assign(new Error("Der Server antwortet nicht. Bitte später noch einmal versuchen."), { code: "server_weg" });
     }
     return data;
   }
@@ -146,8 +167,13 @@
     sitzung = s;
     // Erste Anmeldung überhaupt: Inhaber einrichten
     let status = null;
-    try { status = await zugang({ aktion: "status" }); } catch (e) { console.warn("Status", e); }
-    if (status && !status.inhaber) { einrichtungsMaske(); return; }
+    try { status = await mitZeitlimit(zugang({ aktion: "status" })); } catch (e) {
+      console.warn("Status", e);
+      if (e.message === "Bitte neu anmelden.") { anmeldeMaske("Deine Anmeldung ist abgelaufen. Bitte neu anmelden."); return; }
+      serverWeg(() => sb.auth.getSession().then(({ data }) => (data.session ? weiter(data.session) : ohneSitzung())).catch(() => ohneSitzung()));
+      return;
+    }
+    if (status && status.inhaber === false) { einrichtungsMaske(); return; }
     try {
       const { data } = await sb.from("dokumente").select("daten").eq("pfad", `profil/${s.user.id}`).maybeSingle();
       profilName = (data && data.daten && data.daten.name) || "";
@@ -386,7 +412,14 @@
         (colHoerer.get(col) || colHoerer.set(col, []).get(col)).push(f);
         kanalStarten();
         if (geladen.has(col)) setTimeout(() => f(snapCol(col)), 0);
-        else ladeSammlung(col).catch((e) => fehler && fehler(e));
+        else {
+          // eine gestörte Abfrage beim Start holt die App von selbst nach
+          const hole = (n) => ladeSammlung(col).catch((e) => {
+            if (n === 0 && fehler) fehler(e);
+            if (e.code !== "permission_denied") setTimeout(() => hole(n + 1), Math.min(20000, 3000 * (n + 1)));
+          });
+          hole(0);
+        }
         return () => { colHoerer.set(col, (colHoerer.get(col) || []).filter((x) => x !== f)); };
       },
     };
@@ -497,6 +530,7 @@
   window.PLATTFORM = Object.freeze({
     name: "extern",
     blobPfad: BLOB,
+    schriften: Object.freeze({ normal: new URL("vendor/lib/schrift-normal.ttf", document.baseURI).href, bold: new URL("vendor/lib/schrift-fett.ttf", document.baseURI).href }),
     bibliotheken: Object.freeze(Object.fromEntries(Object.entries({ pdf: "pdf.min.js", worker: "pdf.worker.min.js", jspdf: "jspdf.umd.min.js", jszip: "jszip.min.js" })
       .map(([k, f]) => [k, new URL(`vendor/lib/${f}`, document.baseURI).href]))),
     zugaenge: true,
@@ -511,5 +545,9 @@
 
   // Start: vorhandene Sitzung nutzen, sonst Anmeldemaske
   zeige(`<section class="karte">${marke}<h1>Best Home</h1><p class="leise">Einen Moment …</p></section>`);
-  sb.auth.getSession().then(({ data }) => (data.session ? weiter(data.session) : ohneSitzung())).catch(() => anmeldeMaske());
+  mitZeitlimit(sb.auth.getSession(), 15000).then(({ data, error }) => {
+    if (data && data.session) return weiter(data.session);
+    if (error && /fetch|network|timeout/i.test(`${error.name} ${error.message}`)) { serverWeg(() => location.reload()); return null; }
+    return ohneSitzung();
+  }).catch(() => serverWeg(() => location.reload()));
 })();
