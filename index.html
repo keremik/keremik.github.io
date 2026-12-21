@@ -491,9 +491,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
     String.raw`^\s*(?<datum>\d{2}\.\d{2}\.\d{4})\s+(?<techniker>\S.*?)\s{2,}` +
     String.raw`(?<anfahrt>${SPANNE})\s+(?<arbeit>${SPANNE})\s+(?<abfahrt>${SPANNE})` +
     String.raw`(?:\s+(?<km>\d+))?\s*$`);
+  const ZEIT_OK_RE = /^(?:[01]?\d|2[0-3])[:.][0-5]\d$/;
+  /** Schreibweisen vereinheitlichen: „–“ statt „-“, „370,5 km“, „05.10.26“ */
+  const zeileGlaetten = (z) => z.replace(/[–—]/g, "-").replace(/^(\s*\d{2}\.\d{2}\.)(\d{2})(?=\s)/, "$120$2").replace(/\s*km\s*$/i, "")
+    .replace(/(\s)(\d{1,3})\.(\d{3})\s*$/, "$1$2$3").replace(/(\s\d+)[,.](\d{1,2})\s*$/, (_, g, f) => ` ${Math.round(Number(`${g.trim()}.${f}`))}`);
   const BLOCK_RE = /^\s*(\d{2}\.\d{2}\.\d{4})\s*\((.+?)\)\s*$/;
   const INTERN_SPANNE_RE = new RegExp(
     String.raw`^ibs\s*[-_]?\s*intern\W*?(${ZEIT})\s*(?:[-–]|bis)\s*(${ZEIT})`, "i");
+  const INTERN_WEITER_RE = new RegExp(String.raw`^\s*(?:und|u\.|\+|&|,|;|/)\s*(${ZEIT})\s*(?:[-–]|bis)\s*(${ZEIT})`, "i");
   const INTERN_DAUER_RE = /^ibs\s*[-_]?\s*intern\W*?(\d+(?:[,.]\d+)?)\s*(?:std|stunden|h)\b/i;
   const INTERN_RE = /ibs\s*[-_]?\s*intern/gi;
 
@@ -519,6 +524,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     wert = wert.trim();
     if (wert === "-") return null;
     const [von, bis] = wert.split(/\s*[-–]\s*/);
+    if (!ZEIT_OK_RE.test(von) || !ZEIT_OK_RE.test(bis)) throw new Error(wert); // 25:75
     return `${zeit(von)}-${zeit(bis)}`;
   }
 
@@ -534,7 +540,12 @@ select { max-width: 100%; text-overflow: ellipsis; }
       const rest = text.slice(m.index, m.index + 60);
       const s = rest.match(INTERN_SPANNE_RE);
       const d = rest.match(INTERN_DAUER_RE);
-      if (s) erg.push({ von: zeit(s[1]), bis: zeit(s[2]), stunden: null, text: s[0] });
+      if (s) {
+        erg.push({ von: zeit(s[1]), bis: zeit(s[2]), stunden: null, text: s[0] });
+        // „14:00-15:00 und 16:00-17:00“: weitere Zeitspannen gehören dazu
+        let weiter = rest.slice(s[0].length);
+        for (let w; (w = weiter.match(INTERN_WEITER_RE)); weiter = weiter.slice(w[0].length)) erg.push({ von: zeit(w[1]), bis: zeit(w[2]), stunden: null, text: `ibs intern ${w[1]}-${w[2]}` });
+      }
       else if (d) erg.push({ von: null, bis: null, stunden: parseFloat(d[1].replace(",", ".")), text: d[0] });
       else erg.push({ von: null, bis: null, stunden: null, text: rest.split(")")[0] });
     }
@@ -558,18 +569,27 @@ select { max-width: 100%; text-overflow: ellipsis; }
     m = text.match(/Beschreibung:\s*([\s\S]*?)\n\s*Datum\s+Techniker/);
     if (m) z.beschreibung = m[1].split(/\s+/).filter(Boolean).join(" ");
 
-    for (const zeile of text.split("\n")) {
+    const nummern = [...new Set([...text.matchAll(/Auftrags-Nr:\s*(\d+)/g)].map((x) => x[1]))];
+    if (nummern.length > 1) z.warnungen.push(`Die PDF enthält mehrere Aufträge (${nummern.join(", ")}) – alles zählt zu ${nummern[0]}. Bitte einzeln hochladen`);
+    let inTabelle = false;
+    for (const roh of text.split("\n")) {
+      if (/^\s*Datum\s+Techniker/.test(roh)) { inTabelle = true; continue; }
+      if (/^\s*(Arbeiten ausgeführt|Materialaufwand)/.test(roh)) inTabelle = false;
+      const zeile = zeileGlaetten(roh);
       const r = zeile.match(ZEILE_RE);
+      const unlesbar = () => z.warnungen.push(`Zeile nicht lesbar und nicht mitgezählt: „${roh.replace(/\s+/g, " ").trim()}“ – bitte korrigieren`);
       if (r) {
         const g = r.groups;
         if (!gueltigesDatum(g.datum)) { z.warnungen.push(`Ungültiges Datum ${g.datum} – Zeile übersprungen, bitte prüfen`); continue; }
-        z.zeilen.push({
-          datum: g.datum,
-          techniker: g.techniker.split(/\s+/).filter(Boolean).join(" "),
-          anfahrt: spanne(g.anfahrt), arbeit: spanne(g.arbeit), abfahrt: spanne(g.abfahrt),
-          km: g.km ? parseInt(g.km, 10) : null,
-        });
-      }
+        try {
+          z.zeilen.push({
+            datum: g.datum,
+            techniker: g.techniker.split(/\s+/).filter(Boolean).join(" "),
+            anfahrt: spanne(g.anfahrt), arbeit: spanne(g.arbeit), abfahrt: spanne(g.abfahrt),
+            km: g.km ? parseInt(g.km, 10) : null,
+          });
+        } catch { unlesbar(); }
+      } else if (inTabelle && /^\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s+\S/.test(zeile)) unlesbar(); // nie still weglassen
     }
     if (!z.zeilen.length) z.warnungen.push("Keine Zeiten (Datum/Techniker/Anfahrt/Arbeitszeit/Abfahrt) gefunden");
 
@@ -594,6 +614,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
         const interne = internAus(inhalt);
         if (interne.length) z.intern[key] = interne;
       }
+    }
+    // Name im Textblock anders geschrieben als in der Tabelle: bei nur einer Person an dem Tag ihr zuordnen
+    for (const key of Object.keys(z.intern)) {
+      const [datum] = key.split("|");
+      const amTag = [...new Set(z.zeilen.filter((r) => r.datum === datum).map((r) => blockKey(r.datum, r.techniker)))];
+      if (!key || amTag.includes(key)) continue;
+      if (amTag.length === 1 && !z.intern[amTag[0]]) { z.intern[amTag[0]] = z.intern[key]; z.arbeiten[amTag[0]] = z.arbeiten[amTag[0]] || z.arbeiten[key]; delete z.intern[key]; delete z.arbeiten[key]; }
+      else z.warnungen.push(`„ibs intern“ am ${datum} gehört zu keinem Namen in der Tabelle – nicht mitgezählt, bitte korrigieren`);
     }
     for (const liste of Object.values(z.intern)) {
       for (const i of liste) {
@@ -693,13 +721,46 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
 
   function beginn(e) {
-    const z = SEGMENTE.filter((s) => e[s]).map((s) => e[s].split("-")[0]);
-    return z.length ? z.sort()[0] : "99:99";
+    // erster Abschnitt der Reihe nach, nicht die kleinste Uhrzeit: Nachtschicht 20:00–05:00 beginnt um 20:00
+    const s = SEGMENTE.find((x) => e[x]);
+    return s ? e[s].split("-")[0] : "99:99";
   }
+  const zuMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3);
+  /** Zeitspannen eines Einsatzes in Minuten, fortlaufend über Mitternacht: [{art, spanne, von, bis}] */
+  function spannenVon(e) {
+    const erg = [];
+    const minutenVonBis = (sp) => { const [a, b] = sp.split("-").map(zuMin); return [a, b < a ? b + 1440 : b]; };
+    // Anfahrt → Arbeit → Abfahrt fortlaufend: beginnt ein Abschnitt mehr als 12 Std. vor dem Ende des
+    // vorigen, liegt er nach Mitternacht (Nachtschicht: Abfahrt 03:30 nach Arbeit bis 03:30)
+    let ende = null;
+    for (const art of SEGMENTE) {
+      if (!e[art]) continue;
+      let [von, bis] = minutenVonBis(e[art]);
+      if (ende !== null && von < ende - 720) { von += 1440; bis += 1440; }
+      ende = bis;
+      erg.push({ art, spanne: e[art], von, bis });
+    }
+    for (const i of e.intern || []) {
+      if (!i.von || !i.bis) continue;
+      const [von, bis] = minutenVonBis(`${i.von}-${i.bis}`);
+      erg.push({ art: "planung", spanne: `${i.von}-${i.bis}`, von, bis });
+    }
+    return erg;
+  }
+  /** Minuten, die von mindestens einer Spanne belegt sind – Überschneidungen zählen nur einmal */
+  function belegteMinuten(spannen) {
+    let summe = 0, bis = -Infinity;
+    for (const x of [...spannen].sort((a, b) => a.von - b.von)) { summe += Math.max(0, x.bis - Math.max(x.von, bis)); bis = Math.max(bis, x.bis); }
+    return summe;
+  }
+  const minutenSumme = (spannen) => spannen.reduce((s, x) => s + x.bis - x.von, 0);
+  /** Abdruck der gelesenen Zeilen: erkennt dieselbe PDF, die zwei Techniker hochgeladen haben */
+  const zettelAbdruck = (z) => fingerabdruck(kanonisch([z.auftrags_nr || "", Boolean(z.rueckfahrt), (z.zeilen || []).map((r) => [r.datum, normName(r.techniker), r.anfahrt, r.arbeit, r.abfahrt, r.km])]));
 
   /**
    * index: {datei: zettel}, extras: {kosten: [...], einsaetze: [...]}
    * technikerName: Name oder Liste von Schreibweisen (erste = Name des Technikers).
+   * extras.andere: Namen aller anderen Techniker – ihre Zeilen zählen hier nie mit.
    * Führt Haupt- und Rückfahrtzettel je (Auftrag, Datum, Techniker) zusammen.
    */
   function einsaetze(index, technikerName, extras = {}) {
@@ -710,20 +771,51 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const person = (n) => (namen.has(normName(n)) ? "\u0000" : normName(n));
     const gruppen = new Map();
     const internGenutzt = new Set(); // „ibs intern“-Block je Zettel und Tag nur einmal verwenden
-    const eintraege = Object.entries(index).sort(([da, a], [db, b]) =>
-      (a.rueckfahrt ? 1 : 0) - (b.rueckfahrt ? 1 : 0) || (da < db ? -1 : da > db ? 1 : 0));
+    const andere = new Set((extras.andere || []).map(normName).filter((n) => !namen.has(n)));
+    // Eine Korrektur gilt für jede Kopie derselben PDF (beide Techniker haben sie hochgeladen)
+    const korrigiert = new Set(Object.values(index).filter((z) => z.korrigiert && z.ursprung).map((z) => z.ursprung));
+    // zuerst Korrekturen, dann die neueste Fassung, dann nach Dateiname; Rückfahrtzettel ergänzen danach
+    const eintraege = Object.entries(index).filter(([, z]) => z.korrigiert || !korrigiert.has(zettelAbdruck(z))).sort(([da, a], [db, b]) =>
+      (a.rueckfahrt ? 1 : 0) - (b.rueckfahrt ? 1 : 0) || (b.korrigiert ? 1 : 0) - (a.korrigiert ? 1 : 0)
+      || String(b.hochgeladen || "").localeCompare(String(a.hochgeladen || "")) || (da < db ? -1 : da > db ? 1 : 0));
+    const ergaenzt = (e, r) => SEGMENTE.every((s) => !r[s] || !e[s] || r[s] === e[s]); // gleich oder ergänzend
+    const ueberschneidet = (e, r) => {
+      const a = spannenVon({ ...e, intern: [] }), b = spannenVon(r);
+      return a.some((x) => b.some((y) => x.von < y.bis && y.von < x.bis));
+    };
     for (const [datei, z] of eintraege) {
-      const zeilen = (z.zeilen || []).filter((r) => gueltigesDatum(r.datum));
+      const zeilen = (Array.isArray(z.zeilen) ? z.zeilen : []).filter((r) => r && gueltigesDatum(r.datum));
       const eigene = zeilen.filter((r) => namen.has(normName(r.techniker)));
-      const fremd = !eigene.length && zeilen.length;
-      for (const r of eigene.length ? eigene : zeilen) {
+      // Steht er nicht drauf: höchstens einen einzigen unbekannten Namen als andere Schreibweise vermuten
+      const unbekannt = eigene.length ? [] : zeilen.filter((r) => !andere.has(normName(r.techniker)));
+      const fremd = !eigene.length && unbekannt.length;
+      if (fremd && andere.size && new Set(unbekannt.map((r) => normName(r.techniker))).size > 1) continue;
+      for (const r of eigene.length ? eigene : unbekannt) {
         const basis = `${z.auftrags_nr || datei}|${r.datum}`;
+        const finde = (x) => gruppen.get(`${basis}|${person(r.techniker)}|${x}`);
         let n = 1;
-        let e = gruppen.get(`${basis}|${person(r.techniker)}|1`);
-        // zweite Zeile am selben Tag auf demselben Zettel (z. B. vormittags und nachmittags): eigener Einsatz
-        while (e && !z.rueckfahrt && e.dateien.includes(datei) && SEGMENTE.some((s) => r[s] && e[s])) {
-          n += 1;
-          e = gruppen.get(`${basis}|${person(r.techniker)}|${n}`);
+        let e = finde(1);
+        if (z.rueckfahrt) {
+          // bei mehreren Einsätzen am Tag gehört die Rückfahrt zu dem mit derselben Arbeitszeit bzw. dem, an dessen Ende sie beginnt
+          let letzte = 1;
+          while (finde(letzte + 1)) letzte += 1;
+          const alle = [...Array(letzte)].map((_, i) => i + 1).filter((x) => finde(x));
+          n = alle.find((x) => r.arbeit && finde(x).arbeit === r.arbeit)
+            || alle.find((x) => r.abfahrt && finde(x).arbeit && finde(x).arbeit.split("-")[1] === r.abfahrt.split("-")[0])
+            || alle.filter((x) => !finde(x).abfahrt).pop() || letzte;
+          e = finde(n);
+        } else {
+          // andere Zeiten am selben Tag (vormittags und nachmittags, auch auf zwei Zetteln): eigener Einsatz.
+          // Überschneiden sie sich auf einem anderen Zettel, ist es eine ältere Fassung und zählt nicht.
+          let alteFassung = false;
+          while (e && !ergaenzt(e, r)) {
+            if (!e.dateien.includes(datei) && ueberschneidet(e, r)) { alteFassung = true; break; }
+            n += 1; e = finde(n);
+          }
+          if (alteFassung) {
+            if (!e.korrigiert) e.warnungen.push(`${datei}: anderer Zettel zum selben Auftrag und Tag mit abweichenden Zeiten – es zählt nur der neueste, bitte prüfen`);
+            continue;
+          }
         }
         if (!e) {
           e = {
@@ -733,7 +825,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
             datum: r.datum, techniker: r.techniker, kunde: z.kunde || "", typ: z.typ || "",
             stadt: stadt(z.objekt_ort), ort: [z.objekt_strasse, z.objekt_ort].filter(Boolean).join(", "),
             arbeiten: "", anfahrt: null, arbeit: null, abfahrt: null, km: null,
-            intern: [], dateien: [], warnungen: [],
+            intern: [], dateien: [], warnungen: [], korrigiert: Boolean(z.korrigiert),
           };
           gruppen.set(`${basis}|${person(r.techniker)}|${n}`, e);
         }
@@ -772,7 +864,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       if (e) e.kosten.push(k);
     }
     for (const e of erg) {
-      e.stunden = Math.round(SEGMENTE.reduce((s, x) => s + stunden(e[x]), 0) * 100) / 100;
+      e.stunden = Math.round((SEGMENTE.reduce((s, x) => s + minuten(e[x]), 0) / 60) * 100) / 100;
       e.planung_stunden = Math.round(e.intern.reduce((s, i) => s + internStunden(i), 0) * 100) / 100;
       e.woche = wocheVon(parseDatum(e.datum));
     }
@@ -785,8 +877,9 @@ select { max-width: 100%; text-overflow: ellipsis; }
         // Folgt am selben Tag noch ein Einsatz, fährt der Techniker direkt weiter:
         // die Fahrt ist die Anfahrt des nächsten Auftrags, eine Abfahrt gibt es nicht
         // ebenso, wenn derselbe Auftrag an einem späteren Tag weitergeht (Übernachtung vor Ort)
+        // (höchstens über ein Wochenende – geht er erst Wochen später weiter, fehlt die Rückfahrt wirklich)
         const naechster = erg[n + 1] && erg[n + 1].datum === e.datum ? erg[n + 1]
-          : e.auftrags_nr && e.auftrags_nr !== "?" ? erg.slice(n + 1).find((x) => x.auftrags_nr === e.auftrags_nr && x.datum !== e.datum) : null;
+          : e.auftrags_nr && e.auftrags_nr !== "?" ? erg.slice(n + 1).find((x) => x.auftrags_nr === e.auftrags_nr && x.datum !== e.datum && tageZwischen(e.datum, x.datum) <= 3) : null;
         if (naechster) e.weiter = { auftrags_nr: naechster.auftrags_nr, kunde: naechster.kunde, datum: naechster.datum };
         else e.warnungen.push("Keine Abfahrt eingetragen – Rückfahrtzettel fehlt evtl.");
       }
@@ -794,6 +887,18 @@ select { max-width: 100%; text-overflow: ellipsis; }
       for (const i of e.intern) {
         if (!i.von && (i.stunden === null || i.stunden === undefined)) {
           e.warnungen.push(`„${i.text}“: Zeit nicht lesbar – bitte korrigieren`);
+        }
+      }
+    });
+    // Unwahrscheinliche Zeiten melden: lange Abschnitte und Überschneidungen
+    erg.forEach((e, n) => {
+      for (const s of SEGMENTE) if (e[s] && minuten(e[s]) > 720) e.warnungen.push(`${e[s]} sind ${zahl(stunden(e[s]))} Std. am Stück – Uhrzeiten bitte prüfen`);
+      const eigene = spannenVon(e);
+      if (minutenSumme(eigene) > belegteMinuten(eigene)) e.warnungen.push("Zeiten (auch „ibs intern“) überschneiden sich in diesem Einsatz – bitte prüfen, die Rechnung zählt sie doppelt");
+      for (const x of erg.slice(0, n)) {
+        if (x.datum !== e.datum) continue;
+        if (spannenVon(x).some((a) => eigene.some((b) => a.von < b.bis && b.von < a.bis))) {
+          e.warnungen.push(`Zeiten überschneiden sich mit ${x.auftrags_nr ? `Auftrag ${x.auftrags_nr}` : x.kunde || "einem anderen Einsatz"} – bitte prüfen, die Rechnung zählt sie doppelt`);
         }
       }
     });
@@ -805,28 +910,12 @@ select { max-width: 100%; text-overflow: ellipsis; }
    * (Anfahrt, Arbeitszeit, Abfahrt, ibs intern mit Uhrzeit) aus allen Einsätzen dieses Tages.
    */
   function arbeitstage(liste) {
-    const zuMin = (t) => +t.slice(0, 2) * 60 + +t.slice(3);
     const zuText = (m) => `${zwei(Math.floor((m % 1440) / 60))}:${zwei(m % 60)}`;
-    const minutenVonBis = (sp) => { const [a, b] = sp.split("-").map(zuMin); return [a, b < a ? b + 1440 : b]; };
     const tage = {};
     for (const e of liste) {
       const t = (tage[e.datum] = tage[e.datum] || { datum: e.datum, spannen: [], stunden: 0, einsaetze: [], abfahrtFehlt: false });
-      // Anfahrt → Arbeit → Abfahrt fortlaufend: beginnt ein Abschnitt mehr als 12 Std. vor dem Ende des
-      // vorigen, liegt er nach Mitternacht (Nachtschicht: Abfahrt 03:30 nach Arbeit bis 03:30)
-      let ende = null;
-      for (const art of SEGMENTE) {
-        if (!e[art]) continue;
-        let [von, bis] = minutenVonBis(e[art]);
-        if (ende !== null && von < ende - 720) { von += 1440; bis += 1440; }
-        ende = bis;
-        t.spannen.push({ art, spanne: e[art], auftrag: e.auftrags_nr, von, bis });
-      }
-      for (const i of e.intern) {
-        if (!i.von || !i.bis) continue;
-        const [von, bis] = minutenVonBis(`${i.von}-${i.bis}`);
-        t.spannen.push({ art: "planung", spanne: `${i.von}-${i.bis}`, auftrag: e.auftrags_nr, von, bis });
-      }
-      t.stunden += e.stunden + e.planung_stunden;
+      for (const x of spannenVon(e)) t.spannen.push({ ...x, auftrag: e.auftrags_nr });
+      for (const i of e.intern) if (!i.von || !i.bis) t.stunden += Number(i.stunden || 0); // Planung ohne Uhrzeit
       t.einsaetze.push(e);
       if (!e.abfahrt && !e.manuell && !e.weiter) t.abfahrtFehlt = true;
     }
@@ -836,7 +925,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       t.endeMin = t.spannen.length ? Math.max(...t.spannen.map((x) => x.bis)) : null;
       t.beginn = t.beginnMin === null ? "" : zuText(t.beginnMin);
       t.ende = t.endeMin === null ? "" : zuText(t.endeMin);
-      t.stunden = Math.round(t.stunden * 100) / 100;
+      t.stunden = Math.round((t.stunden + belegteMinuten(t.spannen) / 60) * 100) / 100; // Überschneidungen nur einmal
     }
     return tage;
   }
@@ -919,7 +1008,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         const ort = mitOrt.manuell ? mitOrt.bezeichnung : [mitOrt.typ || mitOrt.kunde, mitOrt.stadt].filter(Boolean).join("/");
         titel = [`Auftrag ${e.auftrags_nr}`, ort, zeitraum].filter(Boolean).join(", ");
       }
-      const summe = (seg) => std(teil.reduce((s, x) => s + (x[seg] ? stunden(x[seg]) : 0), 0));
+      const summe = (seg) => std(teil.reduce((s, x) => s + minuten(x[seg]), 0) / 60);
       const km = teil.reduce((s, x) => s + (Number(x.km) || 0), 0);
       const p = [];
       if (summe("anfahrt")) p.push(pos(`Fahrzeitkosten Hinfahrt${wer}`, summe("anfahrt"), "Std.", satz));
@@ -1539,7 +1628,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
       const vorher = Boolean(ab) && d < ab;
       const tagSoll = werktag && !ft && !abw && !vorher ? soll : 0;
       const ist = tage[datum] ? tage[datum].stunden : 0;
-      const zaehlt = !vorher && (!stichtag || d <= stichtag);
+      // der Stichtag (heute) zählt erst, wenn Stunden da sind – sonst stünde jeden Morgen ein Minus
+      const zaehlt = !vorher && (!stichtag || d < stichtag || (+d === +stichtag && ist > 0));
       zeilen.push({ datum, wochentag, ist, soll: tagSoll, feiertag: ft, abwesend: abw, zaehlt, diff: zaehlt ? runden(ist - tagSoll) : null });
       if (!vorher) summe.ist += ist;
       summe.sollGesamt += tagSoll;
@@ -1588,7 +1678,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const Kern = {
     textAusSeiten, parseText, normName, istHotel, blockKey, minuten, stunden, parseDatum, datumText, wocheVon,
     wocheZeitraum, arbeitstage, runden, zahl, zahlGenau, euro, einsaetze, wochen, signatur, gruppen, summen, leistungszeitraum,
-    offeneWochen, rechnungPdf, rechnungsDaten, freieRechnungsDaten, zahlEingabe, belegAuswerten, belegAusText, datumAus, fingerabdruck, rechnungGeaendert, kanonisch, kurznameVon, spanneEingabe, betrag, uhrzeitKurz, SEGMENTE,
+    offeneWochen, rechnungPdf, rechnungsDaten, freieRechnungsDaten, zahlEingabe, belegAuswerten, belegAusText, datumAus, fingerabdruck, rechnungGeaendert, kanonisch, kurznameVon, spanneEingabe, betrag, uhrzeitKurz, SEGMENTE, zettelAbdruck,
     feiertage, feiertag, abwesenheitsTage, tagessoll, stundenKonto, ABWESENHEITEN,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Kern;
@@ -1776,6 +1866,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
   function extrasVon(k) {
     return {
+      andere: Object.keys(S.techniker).filter((x) => x !== k).flatMap(namenVon),
       kosten: Object.entries(S.kosten).filter(([, x]) => x.techniker === k).map(([id, x]) => ({ ...x, id })),
       einsaetze: Object.entries(S.einsaetze).filter(([, x]) => x.techniker === k).map(([id, x]) => ({ ...x, id })),
     };
@@ -2989,11 +3080,11 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const ausIso = (x) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(x || "")); return m ? `${m[3]}.${m[2]}.${m[1]}` : ""; };
   const NIE = new Date(Date.UTC(9999, 0, 1));
 
-  /** Ab wann das Soll zählt: eingestellt (soll_ab) oder der erste Tag mit Einsatz, Urlaub oder Krankheit */
-  function sollAbVon(k, tage, abwesend) {
+  /** Ab wann das Soll zählt: eingestellt (soll_ab) oder der erste Tag mit Einsatz (nachgetragener Urlaub zählt nicht) */
+  function sollAbVon(k, tage) {
     const fest = datumOderNull((S.techniker[k] || {}).soll_ab);
     if (fest) return fest;
-    const alle = [...Object.keys(tage), ...Object.keys(abwesend)].map(datumOderNull).filter(Boolean);
+    const alle = Object.keys(tage).map(datumOderNull).filter(Boolean);
     return alle.length ? new Date(Math.min(...alle)) : NIE;
   }
 
@@ -3008,7 +3099,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   function kalenderProK() {
     return Object.fromEntries(kalenderMitarbeiter().map((k) => {
       const tage = K.arbeitstage(einsaetzeVon(k)), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
-      return [k, { tage, abwesend, soll: sollVon(k), ab: sollAbVon(k, tage, abwesend) }];
+      return [k, { tage, abwesend, soll: sollVon(k), ab: sollAbVon(k, tage) }];
     }));
   }
 
@@ -3653,7 +3744,7 @@ Regeln:
     const z = S.zettel[id];
     if (!z) return;
     const internText = (r) => ((z.intern || {})[K.blockKey(r.datum, r.techniker)] || [])
-      .map((i) => (i.von ? `${i.von}-${i.bis}` : K.zahl(i.stunden || 0))).join("; ");
+      .map((i) => (i.von ? `${i.von}-${i.bis}` : i.stunden ? K.zahl(i.stunden) : "")).filter(Boolean).join("; ");
     const zeile = (r, n) => `<div class="zeile-edit felder" data-zeile="${n}">
       <label>Datum<input name="datum" value="${esc(r.datum)}" placeholder="TT.MM.JJJJ" id="kz-d-${n}"></label>
       <label>Techniker<input name="techniker" value="${esc(r.techniker)}" id="kz-t-${n}"></label>
@@ -3679,6 +3770,14 @@ Regeln:
       <div class="dlg-fuss"><span></span><button class="knopf" type="submit" form="korrektur-form">Speichern</button></div>`);
   }
 
+  /** „1.200“, „370,5“, „370 km“ -> ganze Kilometer; leer -> null */
+  function kmEingabe(wert) {
+    const t = String(wert || "").replace(/km/i, "").trim();
+    if (!t) return null;
+    const z = Math.round(K.zahlEingabe(t));
+    if (!Number.isFinite(z) || z < 0) throw new Error("km");
+    return z;
+  }
   function korrekturSpeichern(form) {
     const id = form.dataset.id;
     const z = S.zettel[id];
@@ -3690,8 +3789,7 @@ Regeln:
       K.parseDatum(wert("datum"));
       const r = { datum: wert("datum"), techniker: wert("techniker") };
       for (const s of K.SEGMENTE) r[s] = K.spanneEingabe(wert(s));
-      r.km = wert("km") ? parseInt(wert("km"), 10) : null;
-      if (wert("km") && !Number.isFinite(r.km)) throw new Error("km");
+      r.km = kmEingabe(wert("km"));
       zeilen.push(r);
       const eintraege = wert("intern").split(";").map((x) => x.trim()).filter(Boolean).map((teil) => {
         if (teil.includes("-") || teil.includes("–")) {
@@ -3704,7 +3802,7 @@ Regeln:
     }
     const f = new FormData(form);
     const neu = { ...z, auftrags_nr: String(f.get("auftrags_nr") || "").trim() || z.auftrags_nr, kunde: String(f.get("kunde") || "").trim(),
-      rueckfahrt: f.get("rueckfahrt") === "on", zeilen, intern, warnungen: [], korrigiert: true };
+      rueckfahrt: f.get("rueckfahrt") === "on", zeilen, intern, warnungen: [], korrigiert: true, ursprung: z.ursprung || K.zettelAbdruck(z) };
     // Auftrags-Nr. oder Datum geändert: gebuchte Kosten und Belege hängen am alten Einsatz und ziehen mit um
     const datei = z.datei || id;
     const technikerVon = (name) => Object.keys(S.techniker).find((k) => namenVon(k).some((n) => K.normName(n) === K.normName(name)));
@@ -3718,13 +3816,19 @@ Regeln:
       const k = technikerVon(zeileEl.querySelector('[name="techniker"]').value) || technikerVon(alt.techniker) || z.techniker;
       if (von !== nach && k) umzug.push({ k, von, nach });
     }
-    return { zettel: neu, umzug };
+    return { zettel: neu, umzug, vorher: K.kanonisch([z.auftrags_nr, z.zeilen, z.intern]) };
   }
-  async function korrekturUebernehmen(id, { zettel, umzug }) {
+  async function korrekturUebernehmen(id, { zettel, umzug, vorher }) {
+    const jetzt = await S.db.doc(`zettel/${id}`).get();
+    if (!jetzt.exists) throw new Error("Der Zettel wurde inzwischen gelöscht.");
+    const d = jetzt.data();
+    if (K.kanonisch([d.auftrags_nr, d.zeilen, d.intern]) !== vorher) throw new Error("Der Zettel wurde inzwischen auf einem anderen Gerät geändert. Bitte schließen und noch einmal öffnen.");
     await S.db.doc(`zettel/${id}`).set(zettel);
-    for (const { k, von, nach } of umzug) {
-      for (const [kid, x] of Object.entries(S.kosten)) if (x.techniker === k && x.einsatz === von) await S.db.doc(`kosten/${kid}`).update({ einsatz: nach });
-      for (const [bid, x] of Object.entries(S.belege)) if (x.techniker === k && x.einsatz === von) await S.db.doc(`belege/${bid}`).update({ einsatz: nach });
+    // „|2“: zweiter Einsatz am selben Tag zieht mit um
+    const zieht = (einsatz, von) => einsatz === von || (String(einsatz).startsWith(`${von}|`) && /^\|\d+$/.test(String(einsatz).slice(von.length)));
+    for (const { k, von, nach } of umzug.filter((u, i) => umzug.findIndex((v) => v.k === u.k && v.von === u.von) === i)) {
+      for (const [kid, x] of Object.entries(S.kosten)) if (x.techniker === k && zieht(x.einsatz, von)) await S.db.doc(`kosten/${kid}`).update({ einsatz: nach + x.einsatz.slice(von.length) });
+      for (const [bid, x] of Object.entries(S.belege)) if (x.techniker === k && zieht(x.einsatz, von)) await S.db.doc(`belege/${bid}`).update({ einsatz: nach + x.einsatz.slice(von.length) });
     }
   }
 
@@ -4018,7 +4122,7 @@ Regeln:
         try {
           K.parseDatum(wert("datum"));
           eintrag = { techniker: form.dataset.techniker, datum: wert("datum"), bezeichnung: wert("bezeichnung") || "IBS",
-            auftrags_nr: wert("auftrags_nr").replace(/\D/g, ""), km: wert("km") ? parseInt(wert("km"), 10) : null };
+            auftrags_nr: wert("auftrags_nr").replace(/\D/g, ""), km: kmEingabe(wert("km")) };
           for (const s of K.SEGMENTE) eintrag[s] = K.spanneEingabe(wert(s));
         } catch { throw new Error("Bitte Datum als TT.MM.JJJJ und Zeiten wie 07:45-09:00 eingeben."); }
         if (!K.SEGMENTE.some((s) => eintrag[s])) throw new Error("Bitte mindestens eine Zeit eingeben, z. B. die Arbeitszeit.");
