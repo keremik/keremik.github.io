@@ -1666,6 +1666,37 @@ select { max-width: 100%; text-overflow: ellipsis; }
     await S.db.doc(pfad).set(await verschluesseln(obj));
   }
 
+  /** Dokument nur anlegen, nie überschreiben; false, wenn es schon existiert */
+  async function anlegen(pfad, daten) {
+    const ref = S.db.doc(pfad);
+    if (ref.create) return ref.create(daten);
+    if ((await ref.get()).exists) return false;
+    await ref.set(daten);
+    return true;
+  }
+  /** Verschlüsseltes Dokument frisch vom Server – nicht der Stand dieses Geräts; null, wenn es fehlt */
+  async function geheimLaden(pfad) {
+    const snap = await S.db.doc(pfad).get();
+    return snap.exists ? entschluesseln(snap.data()) : null;
+  }
+  /** Einstellungen ändern, ohne neuere Änderungen eines anderen Geräts zurückzusetzen */
+  async function einstellungenAendern(f) {
+    const neu = f({ ...STANDARD, ...((await geheimLaden("einstellungen/app")) || {}) });
+    if (!neu) return;
+    await geheimSpeichern("einstellungen/app", neu);
+    S.einstRoh = neu;
+  }
+  /** Rechnung vom Server holen; Fehler, wenn sie dort inzwischen gelöscht oder geändert wurde */
+  async function rechnungFrisch(nummer, version = null) {
+    const r = await geheimLaden(`rechnungen/${nummer}`);
+    if (!r) { delete S.rechnungen[nummer]; planeRender(); throw new Error(`Rechnung ${nummer} wurde inzwischen gelöscht.`); }
+    if (version !== null && (r.version || 1) !== version) {
+      S.rechnungen[nummer] = r; planeRender();
+      throw new Error(`Rechnung ${nummer} wurde inzwischen auf einem anderen Gerät geändert. Bitte noch einmal ansehen und die Änderung wiederholen.`);
+    }
+    return r;
+  }
+
   let meldungTimer = 0;
   function melde(text, fehler = false) {
     const el = $("#meldung");
@@ -1804,9 +1835,12 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const r = S.rechnungen[nummer];
     if (!r) return;
     const aenderung = bezahlt ? { bezahlt: true, bezahlt_am: datumIso || isoDatum(heute()) } : { bezahlt: false, bezahlt_am: null };
-    const ok = await schreibe(() => geheimSpeichern(`rechnungen/${nummer}`, { ...r, ...aenderung }),
-      bezahlt ? `Rechnung ${nummer} als bezahlt markiert.` : `Rechnung ${nummer} wieder offen.`);
-    if (ok) { S.rechnungen[nummer] = { ...r, ...aenderung }; planeRender(); }
+    let neu = null;
+    const ok = await schreibe(async () => {
+      neu = { ...(await rechnungFrisch(nummer)), ...aenderung };
+      await geheimSpeichern(`rechnungen/${nummer}`, neu);
+    }, bezahlt ? `Rechnung ${nummer} als bezahlt markiert.` : `Rechnung ${nummer} wieder offen.`);
+    if (ok) { S.rechnungen[nummer] = neu; planeRender(); }
   }
 
   // ---------- Rechnungen ----------
@@ -1825,38 +1859,76 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const saetzeVon = (r, k) => ({ ...einstFuer(k || (r && r.techniker)), ...(r && r.saetze ? r.saetze : {}) });
   const kurznameFuer = (r, k) => (r && typeof r.kurzname === "string" ? r.kurzname : kurzname(k));
 
-  async function nummerVergeben() {
+  /**
+   * Neue Rechnung unter der nächsten freien Nummer anlegen. Der Server lässt jede Nummer nur einmal zu:
+   * rechnen zwei Admins gleichzeitig ab, bekommt der zweite die nächste. Der Zähler rückt erst nach dem
+   * Speichern vor – scheitert es, entsteht keine Lücke.
+   */
+  async function rechnungAnlegen(metaFuer) {
     if ([...S.unlesbar].some((x) => x.startsWith("rechnungen/"))) throw new Error("Eine gespeicherte Rechnung lässt sich nicht öffnen – neue Rechnungen sind gesperrt, bis das geklärt ist.");
-    const e = einst();
+    const e = { ...STANDARD, ...((await geheimLaden("einstellungen/app")) || {}) };
     const jahr = heute().getFullYear();
-    let nr = Number(e.nummer_jahr) === jahr ? Number(e.nummer_naechste) || 1 : 1;
-    let nummer = `${jahr}-${String(nr).padStart(3, "0")}`;
-    while (S.rechnungen[nummer] || (await S.db.doc(`rechnungen/${nummer}`).get()).exists) {
-      nr += 1;
-      nummer = `${jahr}-${String(nr).padStart(3, "0")}`;
+    const hoechste = Math.max(0, ...Object.keys(S.rechnungen).filter((n) => n.startsWith(`${jahr}-`)).map((n) => Number(n.slice(5)) || 0));
+    let nr = Number(e.nummer_jahr) === jahr ? Number(e.nummer_naechste) || 1 : hoechste + 1;
+    for (;; nr += 1) {
+      const nummer = `${jahr}-${String(nr).padStart(3, "0")}`;
+      if (S.rechnungen[nummer]) continue;
+      const meta = metaFuer(nummer);
+      if (!(await anlegen(`rechnungen/${nummer}`, await verschluesseln(meta)))) continue;
+      S.rechnungen[nummer] = meta; // sofort verfügbar, der Snapshot folgt
+      // Zähler nur vorrücken, nie zurück; „2027-001“ darf schon im Dezember eingetragen sein
+      await einstellungenAendern((x) => (Number(x.nummer_jahr) > jahr || (Number(x.nummer_jahr) === jahr && Number(x.nummer_naechste) > nr)
+        ? null : { ...x, nummer_jahr: jahr, nummer_naechste: nr + 1 })).catch((err) => console.warn("Zähler nicht vorgerückt", err));
+      return meta;
     }
-    await geheimSpeichern("einstellungen/app", { ...einst(), nummer_jahr: jahr, nummer_naechste: nr + 1 });
-    return nummer;
+  }
+
+  // Jede Woche eines Technikers nur einmal abrechnen, auch wenn dieses Gerät die Rechnung des anderen noch nicht kennt
+  const wochenSperre = (k, woche) => `einstellungen/${docId(`woche_${k}_${woche}`)}`;
+  async function wocheReservieren(k, woche) {
+    const pfad = wochenSperre(k, woche);
+    if (await anlegen(pfad, { nummer: null, zeit: Date.now() })) return;
+    const d = (await S.db.doc(pfad).get()).data() || {};
+    if (d.nummer) {
+      const r = await geheimLaden(`rechnungen/${d.nummer}`);
+      if (r && r.techniker === k && r.woche === woche) {
+        S.rechnungen[d.nummer] = r; planeRender();
+        throw new Error(`${wocheText(woche)} ist schon abgerechnet: Rechnung ${d.nummer}.`);
+      }
+    } else if (Date.now() - Number(d.zeit || 0) < 60000) {
+      throw new Error(`${wocheText(woche)} wird gerade auf einem anderen Gerät abgerechnet. Bitte in einer Minute noch einmal versuchen.`);
+    }
+    await S.db.doc(pfad).set({ nummer: null, zeit: Date.now() }); // Rechnung gelöscht oder Versuch abgebrochen
   }
 
   function rechnungErstellen(k, woche) { return nacheinander(() => rechnungErstellenJetzt(k, woche)); }
   async function rechnungErstellenJetzt(k, woche) {
     const liste = einsaetzeVon(k).filter((e) => e.woche === woche);
     if (!liste.length) throw new Error(`Keine Einsätze in ${wocheText(woche)}`);
-    const alt = rechnungFuer(k, woche);
+    const gesehen = rechnungFuer(k, woche);
+    const alt = gesehen ? await rechnungFrisch(gesehen.nummer, gesehen.version || 1) : null;
     // neu erstellen: mit den Sätzen der ursprünglichen Rechnung, neue Rechnung: aktuelle Einstellungen
     // neue Rechnung: aktueller Stundensatz des Technikers; „Neu erstellen“ übernimmt ihn ebenfalls neu
     const saetze = Object.fromEntries(SAETZE.map((x) => [x, x === "stundensatz" ? einstFuer(k).stundensatz : saetzeVon(alt, k)[x]]));
     const kn = kurznameFuer(alt, k);
     const daten = K.rechnungsDaten(liste, { ...einst(), ...saetze }, kn);
-    const nummer = alt ? alt.nummer : await nummerVergeben();
-    const meta = {
+    const metaFuer = (nummer) => ({
       ...daten, nummer, woche, techniker: k, techniker_name: S.techniker[k].name, datum: heuteText(), saetze, kurzname: kn,
       erstellt: new Date().toISOString(), version: (alt ? alt.version || 1 : 0) + 1,
       bezahlt: alt ? Boolean(alt.bezahlt) : false, bezahlt_am: alt ? alt.bezahlt_am || null : null,
-    };
-    await geheimSpeichern(`rechnungen/${nummer}`, meta);
-    S.rechnungen[nummer] = meta; // sofort verfügbar, der Snapshot folgt
+    });
+    if (alt) {
+      const meta = metaFuer(alt.nummer);
+      await geheimSpeichern(`rechnungen/${alt.nummer}`, meta);
+      S.rechnungen[alt.nummer] = meta;
+      return meta;
+    }
+    if (!(daten.netto > 0)) throw new Error(`${S.techniker[k].name}, ${wocheText(woche)}: 0,00 € – bitte zuerst die Zeiten auf dem Zettel prüfen.`);
+    await wocheReservieren(k, woche);
+    let meta;
+    try { meta = await rechnungAnlegen(metaFuer); }
+    catch (e) { await S.db.doc(wochenSperre(k, woche)).delete().catch(() => {}); throw e; }
+    await S.db.doc(wochenSperre(k, woche)).set({ nummer: meta.nummer, zeit: Date.now() }).catch((e) => console.warn("Woche nicht vermerkt", e));
     return meta;
   }
 
@@ -1942,6 +2014,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const kollegen = new Set();
     const fremdeNamen = new Set();
     const korrigiertBehalten = [];
+    const ohneOriginal = [];
     for (const [n, datei] of dateien.entries()) {
       if (status) status.textContent = `${datei.name} wird gelesen (${n + 1} von ${dateien.length}) …`;
       try {
@@ -1954,12 +2027,25 @@ select { max-width: 100%; text-overflow: ellipsis; }
         if (!istAdmin() && !drauf.includes(k)) throw new Error("Du stehst nicht auf diesem Auftragszettel – bitte nur eigene Zettel hochladen.");
         for (const x of drauf) if (x !== k) kollegen.add(S.techniker[x].name);
         for (const n of unbekannteNamen(z)) fremdeNamen.add(n);
-        const id = docId(`${k}_${datei.name}`);
-        const alt = S.zettel[id];
+        // Gleicher Dateiname, aber anderer Auftrag oder andere Tage („Auftragszettel.pdf“): eigener Eintrag statt Überschreiben
+        const holen = async (x) => { const d = await S.db.doc(`zettel/${x}`).get(); return d.exists ? d.data() : null; };
+        const tage = (x) => (x.zeilen || []).map((r) => r.datum);
+        const gleicher = (x) => (x.auftrags_nr || "") === (z.auftrags_nr || "") && Boolean(x.rueckfahrt) === Boolean(z.rueckfahrt)
+          && (!tage(x).length || !tage(z).length || tage(x).some((t) => tage(z).includes(t)));
+        let id = docId(`${k}_${datei.name}`);
+        let alt = await holen(id);
+        if (alt && !alt.korrigiert && !gleicher(alt)) {
+          id = docId(`${k}_${z.auftrags_nr || "ohne"}_${tage(z)[0] || ""}${z.rueckfahrt ? "_R" : ""}_${datei.name}`);
+          alt = await holen(id);
+        } else if (alt && alt.korrigiert && alt.auftrags_nr !== z.auftrags_nr && !tage(alt).some((t) => tage(z).includes(t))) {
+          id = docId(`${k}_${z.auftrags_nr || "ohne"}_${tage(z)[0] || ""}${z.rueckfahrt ? "_R" : ""}_${datei.name}`);
+          alt = await holen(id);
+        }
         let asset = null;
         if (S.assets) {
           try { asset = (await S.assets.upload(new Blob([daten], { type: "application/pdf" }), { type: "application/pdf" })).id; }
           catch (e) { console.warn("Original nicht gespeichert", e); }
+          if (!asset) ohneOriginal.push(datei.name);
         }
         // Original nur ersetzen, wenn das neue gespeichert ist; eine Korrektur durch einen Admin bleibt erhalten
         const behalten = alt && alt.korrigiert
@@ -1976,7 +2062,8 @@ select { max-width: 100%; text-overflow: ellipsis; }
     }
     if (status) status.textContent = "";
     if (balken) balken.style.width = "0";
-    if (fehler.length) melde(`${ok} gelesen. Nicht gelesen: ${fehler.join(" · ")}`, true);
+    const originalText = ohneOriginal.length ? ` Das Original-PDF wurde NICHT gespeichert bei: ${ohneOriginal.join(", ")} – bitte diese Zettel noch einmal hochladen.` : "";
+    if (fehler.length || ohneOriginal.length) melde(`${ok} gelesen.${fehler.length ? ` Nicht gelesen: ${fehler.join(" · ")}.` : ""}${originalText}`, true);
     else melde(`${ok} Auftragszettel hochgeladen.${kollegen.size ? ` Auch eingetragen bei: ${[...kollegen].join(", ")}.` : ""}${korrigiertBehalten.length
       ? ` Korrektur bleibt erhalten bei: ${korrigiertBehalten.join(", ")}.` : ""}${fremdeNamen.size
       ? ` Unbekannter Name auf dem Zettel: ${[...fremdeNamen].join(", ")} – ${istAdmin() ? "unter „Techniker“ zuordnen" : "Kerem oder Bünyamin ordnen ihn zu"}.` : ""}`, fremdeNamen.size > 0);
@@ -2247,7 +2334,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         r && S.downloads ? `<button class="knopf still" data-aktion="pdf-speichern" data-nummer="${esc(r.nummer)}">PDF speichern</button>` : "",
         r && S.kannSchreiben ? `<a class="knopf still" href="#frei-${esc(r.nummer)}">Bearbeiten</a>` : "",
         S.kannSchreiben ? `<button class="knopf ${S.loeschBestaetigung === neuMarke ? "gefahr" : r && !veraltet ? "still" : ""}" data-aktion="rechnung" data-k="${esc(k)}" data-woche="${esc(woche)}" ${busy ? "disabled" : ""}>${busy ? "Wird erstellt …"
-          : S.loeschBestaetigung === neuMarke ? "Wirklich? Deine Änderungen gehen verloren" : r ? "Neu erstellen" : "Rechnung erstellen"}</button>` : "",
+          : S.loeschBestaetigung === neuMarke ? (r && r.bezahlt ? "Wirklich? Rechnung ist schon bezahlt" : r && r.bearbeitet ? "Wirklich? Deine Änderungen gehen verloren" : "Wirklich? Die Rechnung wird ersetzt") : r ? "Neu erstellen" : "Rechnung erstellen"}</button>` : "",
       ].join("");
       return `<section class="karte woche">
         <div class="woche-kopf">
@@ -2472,7 +2559,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     };
   }
   async function kundeMerken(id, name, adresse) {
-    const liste = [...S.kunden];
+    const liste = [...(((await geheimLaden("einstellungen/kunden")) || {}).liste || [])];
     let k = liste.find((x) => (id && x.id === id) || K.normName(x.name) === K.normName(name));
     if (k) Object.assign(k, { name, adresse });
     else { k = { id: `k${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name, adresse }; liste.push(k); }
@@ -2497,11 +2584,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const alt = e.nummer ? S.rechnungen[e.nummer] : null;
     let nummer = null;
     const ok = await schreibe(() => nacheinander(async () => {
-      nummer = alt ? alt.nummer : await nummerVergeben();
-      const meta = e.ibs && alt ? ibsMeta(e, d, alt) : freiMeta(e, d, nummer, alt);
-      if (e.merken && !e.ibs) meta.kunde_id = await kundeMerken(e.kunde_id, meta.kunde_name, meta.empfaenger.split("\n").slice(1).join("\n"));
-      await geheimSpeichern(`rechnungen/${nummer}`, meta);
-      S.rechnungen[nummer] = meta;
+      const jetzt = alt ? await rechnungFrisch(alt.nummer, alt.version || 1) : null;
+      const vorlage = jetzt && e.ibs ? ibsMeta(e, d, jetzt) : freiMeta(e, d, alt ? alt.nummer : "", jetzt);
+      if (e.merken && !e.ibs) vorlage.kunde_id = await kundeMerken(e.kunde_id, vorlage.kunde_name, vorlage.empfaenger.split("\n").slice(1).join("\n"));
+      if (alt) {
+        nummer = alt.nummer;
+        await geheimSpeichern(`rechnungen/${nummer}`, vorlage);
+        S.rechnungen[nummer] = vorlage;
+      } else nummer = (await rechnungAnlegen((n) => ({ ...vorlage, nummer: n }))).nummer;
     }), alt ? `Rechnung ${alt.nummer} gespeichert.` : null);
     knopf.disabled = false;
     if (!ok) return;
@@ -3762,7 +3852,7 @@ Regeln:
       // Von Hand bearbeitete Rechnung neu aus den Zetteln erstellen? Erst nachfragen.
       const vorhanden = rechnungFuer(b.dataset.k, b.dataset.woche);
       const marke = `neu:${b.dataset.k}:${b.dataset.woche}`;
-      if (vorhanden && vorhanden.bearbeitet && S.loeschBestaetigung !== marke) {
+      if (vorhanden && S.loeschBestaetigung !== marke) {
         S.loeschBestaetigung = marke; render();
         setTimeout(() => { if (S.loeschBestaetigung === marke) { S.loeschBestaetigung = null; render(); } }, 5000);
         return;
@@ -3780,14 +3870,18 @@ Regeln:
     if (a === "alle-abrechnen") {
       if (S.beschaeftigt.has("alle")) return;
       S.beschaeftigt.add("alle"); b.disabled = true;
-      const erstellt = [];
+      const erstellt = [], probleme = [];
       await schreibe(async () => {
         // Älteste Woche zuerst, damit die Nummern chronologisch laufen
         const offen = Object.keys(S.techniker).flatMap((k) => offeneWochenVon(k).map((w) => [w, k])).sort();
-        for (const [w, k] of offen) erstellt.push((await rechnungErstellen(k, w)).nummer);
+        for (const [w, k] of offen) {
+          try { erstellt.push((await rechnungErstellen(k, w)).nummer); } catch (e) { console.warn(e); probleme.push(e.message || String(e)); }
+        }
       });
       S.beschaeftigt.delete("alle");
-      if (erstellt.length) melde(`${erstellt.length} Rechnung${erstellt.length > 1 ? "en" : ""} erstellt: ${erstellt.join(", ")}`);
+      const fertig = `${erstellt.length} Rechnung${erstellt.length === 1 ? "" : "en"} erstellt${erstellt.length ? `: ${erstellt.join(", ")}` : "."}`;
+      if (probleme.length) melde(`${fertig} Nicht abgerechnet: ${[...new Set(probleme)].join(" · ")}`, true);
+      else if (erstellt.length) melde(fertig);
       render();
       return;
     }
@@ -3830,8 +3924,10 @@ Regeln:
         return;
       }
       if (a === "rechnung-loeschen") {
+        const r = S.rechnungen[id];
         if (await schreibe(() => S.db.doc(`rechnungen/${id}`).delete())) {
           delete S.rechnungen[id];
+          if (r && r.woche && r.techniker) S.db.doc(wochenSperre(r.techniker, r.woche)).delete().catch(() => {});
           melde(`Rechnung ${id} gelöscht. Die nächste Nummer lässt sich unter Einstellungen anpassen.`);
           render();
         }
@@ -3937,6 +4033,8 @@ Regeln:
       } else if (art === "einstellungen") {
         const m = /^\s*(\d{4})\s*-\s*(\d+)\s*$/.exec(wert("naechste_nummer"));
         if (!m) throw new Error("Rechnungsnummer bitte als JAHR-NR angeben, z. B. 2026-074.");
+        // nur wirklich geänderte Felder speichern, damit neuere Werte eines anderen Geräts bleiben
+        const geaendert = new Set([...f.keys()].filter((n) => { const el = form.elements[n]; return !el || el.defaultValue === undefined || el.value !== el.defaultValue; }));
         const neu = { ...einst() };
         for (const [n] of f.entries()) if (n !== "naechste_nummer") neu[n] = wert(n);
         for (const n of ["stundensatz", "km_satz", "planung_nacht", "mwst"]) {
@@ -3949,7 +4047,12 @@ Regeln:
         if (!Number.isFinite(neu.zahlungsziel_tage) || neu.zahlungsziel_tage < 0) throw new Error("Bitte ein Zahlungsziel in Tagen angeben, z. B. 7.");
         neu.nummer_jahr = Number(m[1]);
         neu.nummer_naechste = Number(m[2]);
-        await schreibe(() => geheimSpeichern("einstellungen/app", neu), "Einstellungen gespeichert.");
+        await schreibe(() => einstellungenAendern((frisch) => {
+          const erg = { ...frisch };
+          for (const n of geaendert) if (n !== "naechste_nummer") erg[n] = neu[n];
+          if (geaendert.has("naechste_nummer")) { erg.nummer_jahr = neu.nummer_jahr; erg.nummer_naechste = neu.nummer_naechste; }
+          return erg;
+        }), "Einstellungen gespeichert.");
       }
     } catch (e) {
       melde(e.message || String(e), true);

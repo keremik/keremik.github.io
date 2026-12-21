@@ -350,6 +350,15 @@
         if (error) throw fehlerVon(error);
         cache.set(pfad, json); melde(pfad);
       },
+      /** Nur anlegen, nie überschreiben: false, wenn es das Dokument schon gibt (auch von einem anderen Gerät) */
+      async create(daten) {
+        const json = JSON.parse(JSON.stringify(daten));
+        const { error } = await sb.from("dokumente").insert({ pfad, daten: json });
+        if (error && error.code === "23505") return false;
+        if (error) throw fehlerVon(error);
+        cache.set(pfad, json); melde(pfad);
+        return true;
+      },
       async update(aenderung) {
         const { data, error } = await sb.rpc("dok_aendern", { p_pfad: pfad, p_aenderung: JSON.parse(JSON.stringify(aenderung)) });
         if (error) throw fehlerVon(error);
