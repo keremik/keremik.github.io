@@ -1652,8 +1652,6 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return erg;
   }
 
-  /** Pause, die ab der Arbeitszeit (Minuten) nötig ist: über 6 Std. 30, über 9 Std. 45 Minuten */
-  const pauseNoetig = (minutenArbeit) => (minutenArbeit > 540 ? 45 : minutenArbeit > 360 ? 30 : 0);
   /**
    * Selbst eingetragene Zeit {datum, von: "07:00", bis: "15:30", pause: 30} als Arbeitstag (Form wie arbeitstage()).
    * Endet sie vor dem Beginn, geht sie über Mitternacht. Fehler bei unmöglichen Angaben.
@@ -1670,7 +1668,6 @@ select { max-width: 100%; text-overflow: ellipsis; }
     if (bis - von > 960) throw new Error("Das wären mehr als 16 Stunden – bitte Beginn und Ende prüfen.");
     const arbeit = bis - von - pause;
     const hinweise = [];
-    if (pause < pauseNoetig(arbeit)) hinweise.push(`Bei über ${arbeit > 540 ? 9 : 6} Std. Arbeit sind ${pauseNoetig(arbeit)} Min. Pause nötig.`);
     if (arbeit > 600) hinweise.push("Mehr als 10 Std. Arbeit an einem Tag.");
     return { datum: z.datum, spannen: [{ art: "arbeit", spanne: `${z.von}-${z.bis}`, auftrag: "", von, bis }], stunden: Math.round((arbeit / 60) * 100) / 100, einsaetze: [],
       abfahrtFehlt: false, beginnMin: von, endeMin: bis, beginn: z.von, ende: z.bis, eigen: true, pause, hinweise };
@@ -3308,7 +3305,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       const stand = zettelTage[z.datum] ? `<span class="chip grau">Zettel zählt</span>` : z.status === "frei" ? `<span class="chip gut">freigegeben</span>`
         : z.status === "abgelehnt" ? `<span class="chip warn">abgelehnt</span>` : `<span class="chip">wartet auf Freigabe</span>`;
       return `<div class="liste-zeile"><div class="text"><b>${WOCHENTAG[K.parseDatum(z.datum).getUTCDay()]} ${esc(z.datum)}</b>
-        <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} · Pause ${Number(z.pause) || 0} Min.${t ? ` · <b>${esc(stdText(t.stunden))} Std.</b>` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
+        <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} ${Number(z.pause) ? ` · Pause ${Number(z.pause)} Min.` : ""}${t ? ` · <b>${esc(stdText(t.stunden))} Std.</b>` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
         ${t && t.hinweise.length ? `<div class="leise klein" style="color:var(--warn)">${esc(t.hinweise.join(" "))}</div>` : ""}</div>${stand}
         ${admin || z.status !== "frei" ? loeschKnopf("zeit-loeschen", z.id, "Löschen") : ""}</div>`;
     };
@@ -3317,7 +3314,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         <label>Datum<input type="date" name="datum" required max="${iso}" value="${iso}" id="zeit-datum"></label>
         <label>Beginn<input type="time" name="von" required id="zeit-von"></label>
         <label>Ende<input type="time" name="bis" required id="zeit-bis"></label>
-        <label>Pause<select name="pause" id="zeit-pause">${[0, 15, 30, 45, 60, 75, 90, 120].map((m) => `<option value="${m}" ${m === 30 ? "selected" : ""}>${m ? `${m} Minuten` : "keine"}</option>`).join("")}</select></label>
+        <label>Pause (freiwillig)<select name="pause" id="zeit-pause">${[0, 15, 30, 45, 60, 75, 90, 120].map((m) => `<option value="${m}" ${m === 0 ? "selected" : ""}>${m ? `${m} Minuten` : "keine"}</option>`).join("")}</select></label>
         <label class="ganz">Notiz (freiwillig)<input name="notiz" maxlength="200" id="zeit-notiz" placeholder="z. B. Lager, Schulung"></label>
         <button class="knopf">${admin ? "Eintragen" : "Eintragen und zur Freigabe schicken"}</button></form>`;
     const liste = eigene.length ? `<div class="liste">${eigene.slice(0, 7).map(zeile).join("")}</div>` : "";
@@ -3347,7 +3344,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       ${zeiten.map(([id, z]) => { let t = null; try { t = K.zeitTag(z); } catch { /* unlesbar */ }
         const zettel = S.techniker[z.techniker] && zettelTageVon(z.techniker)[z.datum];
         return `<div class="liste-zeile"><div class="text"><b>${esc(name(z.techniker))} · ${esc(z.datum)}</b>
-          <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} · Pause ${Number(z.pause) || 0} Min.${t ? ` · ${esc(stdText(t.stunden))} Std.` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
+          <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} ${Number(z.pause) ? ` · Pause ${Number(z.pause)} Min.` : ""}${t ? ` · ${esc(stdText(t.stunden))} Std.` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
           ${zettel ? `<div class="leise klein" style="color:var(--warn)">Für diesen Tag gibt es einen Zettel – es zählt der Zettel (${esc(stdText(zettel.stunden))} Std.).</div>` : ""}
           ${t && t.hinweise.length ? `<div class="leise klein" style="color:var(--warn)">${esc(t.hinweise.join(" "))}</div>` : ""}</div>${knoepfe("zeit", id)}</div>`; }).join("")}
       </div>${zeiten.length > 1 ? `<button class="knopf" data-aktion="freigabe-alle">Alle ${zeiten.length} Zeiten freigeben</button>` : ""}</section>`;
@@ -3525,7 +3522,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
             <div class="kal-zeile"><span class="wer">${punkt(k)}${esc(name(k))}</span>
               <span class="von-bis">${esc(t.beginn)} – ${esc(t.ende)}</span><span class="summe">${esc(K.zahl(t.stunden))} Std.</span></div>
             <div class="balken" aria-hidden="true">${t.spannen.map((sp) => `<span class="${sp.art}" style="left:${pos(sp.von)}%;width:${(pos(sp.bis) - pos(sp.von)).toFixed(2)}%"></span>`).join("")}</div>
-            <div class="auftraege-klein">${t.eigen ? `selbst eingetragen · Pause ${t.pause} Min.` : auftr}</div>
+            <div class="auftraege-klein">${t.eigen ? `selbst eingetragen${t.pause ? ` · Pause ${t.pause} Min.` : ""}` : auftr}</div>
             ${sollZeile}
             ${t.abfahrtFehlt ? `<div class="hinweis klein">Abfahrt fehlt auf dem Zettel – Ende ist das Ende der Arbeitszeit.</div>` : ""}
           </div>`;
