@@ -456,12 +456,16 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const ausgabe = [];
     for (const items of seiten) {
       const teile = [];
+      // Schief eingescannte Seite (bis etwa 6°): um den mittleren Winkel gerade drehen
+      const winkel = items.filter((it) => it.str && it.str.trim()).map((it) => Math.atan2(it.transform[1], it.transform[0])).filter((w) => Math.abs(w) < 0.1).sort((a, b) => a - b);
+      const schief = winkel.length ? winkel[Math.floor(winkel.length / 2)] : 0;
+      const cos = Math.cos(schief), sin = Math.sin(schief);
       for (const it of items) {
         if (!it.str || !it.str.trim()) continue;
         const t = it.transform;
-        if (Math.abs(t[1]) > 0.01 || Math.abs(t[2]) > 0.01) continue; // gedrehter Randtext
+        if (Math.abs(Math.atan2(t[1], t[0]) - schief) > 0.03) continue; // gedrehter Randtext
         const gr = Math.hypot(t[0], t[1]) || Math.abs(t[3]) || 10;
-        teile.push({ s: it.str, x: t[4], y: t[5], b: it.width || 0, gr });
+        teile.push({ s: it.str, x: t[4] * cos + t[5] * sin, y: t[5] * cos - t[4] * sin, b: it.width || 0, gr });
       }
       teile.sort((a, b) => b.y - a.y || a.x - b.x);
       const zeilen = [];
@@ -568,7 +572,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     if (!z.auftrags_nr) z.warnungen.push("Auftrags-Nr. nicht gefunden");
     z.rueckfahrt = text.includes("Nachweis über die getätigte Abfahrtszeit") || datei.toLowerCase().includes("rueckfahrt");
     z.kunde = feld(text, String.raw`Kd-K\S*rzel`, false);
-    z.typ = feld(text, "Typ");
+    z.typ = ohneStrich(feld(text, "Typ"));
     z.objekt_strasse = feld(text, "Straße");
     z.objekt_ort = feld(text, "PLZ Ort");
 
@@ -828,7 +832,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
             auftrags_nr: z.auftrags_nr || "?",
             schluessel: n > 1 ? `${basis}|${n}` : basis,
             manuell: false, bezeichnung: "", kosten: [],
-            datum: r.datum, techniker: r.techniker, kunde: z.kunde || "", typ: z.typ || "",
+            datum: r.datum, techniker: r.techniker, kunde: z.kunde || "", typ: ohneStrich(z.typ),
             stadt: stadt(z.objekt_ort), ort: [z.objekt_strasse, z.objekt_ort].filter(Boolean).join(", "),
             arbeiten: "", anfahrt: null, arbeit: null, abfahrt: null, km: null,
             intern: [], dateien: [], warnungen: [], korrigiert: Boolean(z.korrigiert),
@@ -884,8 +888,10 @@ select { max-width: 100%; text-overflow: ellipsis; }
         // die Fahrt ist die Anfahrt des nächsten Auftrags, eine Abfahrt gibt es nicht
         // ebenso, wenn derselbe Auftrag an einem späteren Tag weitergeht (Übernachtung vor Ort)
         // (höchstens über ein Wochenende – geht er erst Wochen später weiter, fehlt die Rückfahrt wirklich)
-        const naechster = erg[n + 1] && erg[n + 1].datum === e.datum ? erg[n + 1]
-          : e.auftrags_nr && e.auftrags_nr !== "?" ? erg.slice(n + 1).find((x) => x.auftrags_nr === e.auftrags_nr && x.datum !== e.datum && tageZwischen(e.datum, x.datum) <= 3) : null;
+        const naechster = (erg[n + 1] && erg[n + 1].datum === e.datum ? erg[n + 1]
+          : e.auftrags_nr && e.auftrags_nr !== "?" ? erg.slice(n + 1).find((x) => x.auftrags_nr === e.auftrags_nr && x.datum !== e.datum && tageZwischen(e.datum, x.datum) <= 3) : null)
+        // … oder der Einsatz lag zwischendurch und die Rückfahrt steht auf dem anderen Zettel des Tages
+          || erg.find((x) => x !== e && x.datum === e.datum && x.abfahrt && e.arbeit && x.abfahrt.split("-")[0] >= e.arbeit.split("-")[1]);
         if (naechster) e.weiter = { auftrags_nr: naechster.auftrags_nr, kunde: naechster.kunde, datum: naechster.datum };
         else e.warnungen.push("Keine Abfahrt eingetragen – Rückfahrtzettel fehlt evtl.");
       }
@@ -1254,6 +1260,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   // ---------- E-Rechnung (ZUGFeRD / Factur-X, Profil EN 16931) ----------
 
   const xmlText = (s) => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c])).trim();
+  const ohneStrich = (s) => (/^[-–—\s]*$/.test(s || "") ? "" : s); // „Typ -“ heißt: nicht ausgefüllt
   const plzOrt = (s) => { const m = /^(?:D-?)?(\d{5})\s+(.+)$/.exec(String(s || "").trim()); return m ? { plz: m[1], ort: m[2].trim() } : null; };
   /** „IBS GmbH\nStraße 4\n45891 Gelsenkirchen“ -> {name, zusatz, strasse, plz, ort} */
   function adresseAus(text) {
@@ -1532,7 +1539,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     }
     const saetze = [...new Set([...alles.matchAll(/(?<!\d)(19|7)(?:[,.]0{1,2})?\s?%/g)].map((m) => Number(m[1])))];
     const gastTreffer = art !== "hotel" ? null
-      : /(?:[Gg]ast(?:name)?|[Gg]uest|\b[Nn]ame)[ \t]*:?[ \t]*((?:[Hh]errn?|[Ff]rau)[ \t]+)?([A-ZÄÖÜ][\p{L}'-]+(?:,?[ \t]+[A-ZÄÖÜ][\p{L}'-]+){0,2})/u.exec(alles)
+      : /(?:[Gg]ast(?:name)?|[Gg]uest|\b[Nn]ame)[ \t]*:?[ \t]*((?:[Hh]errn?|[Ff]rau)[ \t]+)?([A-ZÄÖÜ][\p{L}'-]+(?:,?[ \t]+(?:[A-ZÄÖÜ]|l(?=[^aeiouyäöü\W]))[\p{L}'-]+){0,2})/u.exec(alles) // „lrmak“: großes I als kleines L gelesen
         || /([Hh]errn?|[Ff]rau)[ \t]+([A-ZÄÖÜ][\p{L}'-]+[ \t]+[A-ZÄÖÜ][\p{L}'-]+)/u.exec(alles);
     const gast = gastTreffer ? gastTreffer[2].trim() : null;
     const bezeichnung = { hotel: "Übernachtung", parken: "Parken", material: "Material", sonstiges: "Beleg" }[art];
@@ -1542,10 +1549,11 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       : passt ? tabelle.map((t) => ({ text: art === "hotel" ? (t.satz === 7 ? "Übernachtung" : "Frühstück und Nebenleistungen") : bezeichnung, gast, menge: art === "hotel" && t.satz === 7 ? naechte || 1 : 1, brutto: t.brutto, mwst_satz: t.satz }))
         : [{ text: bezeichnung, gast, menge: art === "hotel" ? naechte || 1 : 1, brutto: summe, mwst_satz: saetze.length === 1 ? saetze[0] : art === "hotel" && !saetze.length ? 7 : null }];
     return {
-      art, haendler: zeilen[0] || "", belegnummer: null, datum: daten[0] || null, anreise, abreise, naechte,
+      // steht oben die eigene Anschrift (Rechnung an uns), ist der Händler die Firma weiter unten
+      art, haendler: ((/best home/i.test(zeilen[0] || "") && zeilen.slice(1).map((z) => (/^(.{2,50}?\s?(?:GmbH|AG|KG|OHG|e\.\s?K\.))(?=\s|$)/.exec(z) || [])[1]).find(Boolean)) || zeilen[0] || "").slice(0, 60), belegnummer: null, datum: daten[0] || null, anreise, abreise, naechte,
       fruehstueck: art === "hotel" ? /frühstück|fruehstueck|breakfast/i.test(alles) : null, gast, auftragsnummer_handschriftlich: null,
       posten, summe_brutto: summe, mwst_tabelle: passt ? tabelle : [], lesbar: summe !== null && daten.length > 0,
-      hinweis: `Auf dem Gerät gelesen (ohne Claude) – bitte Betrag, Datum und Zuordnung prüfen.${mehrdeutig ? ` Auf dem Beleg stehen mehrere Summen: ${[...new Set(summen)].map((x) => `${zahl(x)} €`).join(", ")}.` : ""}`,
+      hinweis: `Auf dem Gerät gelesen (ohne Claude) – bitte Betrag, Datum und Zuordnung prüfen.${mehrdeutig && !passt ? ` Auf dem Beleg stehen mehrere Summen: ${[...new Set(summen)].map((x) => `${zahl(x)} €`).join(", ")}.` : ""}`,
     };
   }
 
@@ -1585,6 +1593,10 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       // ganzer Name, auch in anderer Reihenfolge („MUSTER MAX“)
       const genau = techniker.filter((t) => namenVon(t).some((x) => x === n || sortiert(x) === sortiert(n)));
       if (genau.length) return { k: genau[0].k, hinweis: "" };
+      // „lrmak“ statt „Irmak“: die Texterkennung verwechselt I, l, 1 und 0, O
+      const glatt = (x) => x.replace(/[l1|]/g, "i").replace(/0/g, "o");
+      const aehnlich = techniker.filter((t) => namenVon(t).some((x) => sortiert(glatt(x)) === sortiert(glatt(n))));
+      if (aehnlich.length === 1) return { k: aehnlich[0].k, hinweis: "" };
       const teile = n.split(" ");
       let kandidaten = techniker.filter((t) => namenVon(t).some((x) => teile.includes(x.split(" ").pop())));
       // „B. Irmak“: Anfangsbuchstabe des Vornamens entscheidet
@@ -1666,6 +1678,10 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
 
     const eintraege = [];
     const datum = a.anreise || a.datum || null;
+    // „Hotelkosten_1948853.pdf“: die Auftragsnummer im Dateinamen bestimmt den Einsatz
+    const ausName = (/(?<!\d)\d{7}(?!\d)/.exec(kontext.dateiname || "") || [null])[0];
+    const nichtDa = (wann) => (ausName ? `Auftrag ${ausName} (aus dem Dateinamen) ist noch nicht hochgeladen – erst den Auftragszettel hochladen oder einen Einsatz wählen.`
+      : `Kein Einsatz am ${wann || "Belegdatum"} gefunden – bitte Einsatz wählen.`);
     if (art !== "sonstiges" && !gruppen.size) hinweise.push("Keine Beträge auf dem Beleg erkannt – bitte Kosten von Hand eintragen.");
     if (art === "hotel") {
       let naechteBeleg = Number(a.naechte) || (a.anreise && a.abreise ? tageZwischen(a.anreise, a.abreise) : 0);
@@ -1673,12 +1689,12 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       for (const g of gruppen.values()) {
         const naechte = Math.max(1, naechteBeleg || g.naechte || 1);
         const { k, hinweis } = g;
-        const einsatz = k ? einsatzFuer(k, datum, bis) : null;
+        const einsatz = k ? einsatzFuer(k, datum, bis, ausName) : null;
         const cent = Math.round(g.netto * 100);
         const teilbar = cent % naechte === 0;
         const h = [];
         if (hinweis) h.push(hinweis);
-        if (k && !einsatz) h.push(`Kein Einsatz am ${datum || "Belegdatum"} gefunden – bitte Einsatz wählen.`);
+        if (k && !einsatz) h.push(nichtDa(datum));
         const extras = g.texte.filter((t) => !/übernacht|uebernacht/i.test(t));
         if (extras.length) h.push(`Enthält auch: ${extras.join(", ")}.`);
         eintraege.push({ k, einsatz, bezeichnung: `Hotelkosten für 1 Techniker ${a.fruehstueck ? "mit" : "ohne"} Frühstück`,
@@ -1688,9 +1704,9 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       const g = [...gruppen.values()][0];
       if (g) {
         const k = kontext.hochlader;
-        const einsatz = einsatzFuer(k, datum, datum);
+        const einsatz = einsatzFuer(k, datum, datum, ausName);
         eintraege.push({ k, einsatz, bezeichnung: "Parkkosten", betrag: g.netto, menge: 1, naechte: null, netto: g.netto, brutto: g.brutto,
-          hinweise: einsatz ? [] : [`Kein Einsatz am ${datum || "Belegdatum"} gefunden – bitte Einsatz wählen.`] });
+          hinweise: einsatz ? [] : [nichtDa(datum)] });
       }
     } else if (art === "material") {
       const nr = String(a.auftragsnummer_handschriftlich || "").replace(/\D/g, "");
@@ -2369,7 +2385,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const fehler = [];
     const kollegen = new Set();
     const fremdeNamen = new Set();
-    const korrigiertBehalten = [];
+    const korrigiertBehalten = [], schonDa = [];
     const ohneOriginal = [];
     for (const [n, datei] of dateien.entries()) {
       if (status) status.textContent = `${datei.name} wird gelesen (${n + 1} von ${dateien.length}) …`;
@@ -2408,6 +2424,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
         const behalten = alt && alt.korrigiert
           ? { auftrags_nr: alt.auftrags_nr, kunde: alt.kunde, rueckfahrt: alt.rueckfahrt, zeilen: alt.zeilen, intern: alt.intern, warnungen: alt.warnungen, korrigiert: true } : {};
         if (alt && alt.korrigiert) korrigiertBehalten.push(datei.name);
+        else if (alt) schonDa.push(z.auftrags_nr || datei.name);
         await S.db.doc(`zettel/${id}`).set({ ...z, ...behalten, techniker: k, datei: datei.name, asset: asset || (alt && alt.asset) || null, hochgeladen: new Date().toISOString() });
         if (alt && alt.asset && asset && alt.asset !== asset && S.assets) S.assets.delete(alt.asset).catch(() => {});
         ok += 1;
@@ -2421,7 +2438,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     if (balken) balken.style.width = "0";
     const originalText = ohneOriginal.length ? ` Das Original-PDF wurde NICHT gespeichert bei: ${ohneOriginal.join(", ")} – bitte diese Zettel noch einmal hochladen.` : "";
     if (fehler.length || ohneOriginal.length) melde(`${ok} gelesen.${fehler.length ? ` Nicht gelesen: ${fehler.join(" · ")}.` : ""}${originalText}`, true);
-    else melde(`${ok} Auftragszettel hochgeladen.${kollegen.size ? ` Auch eingetragen bei: ${[...kollegen].join(", ")}.` : ""}${korrigiertBehalten.length
+    else melde(`${ok} Auftragszettel hochgeladen.${schonDa.length ? ` Schon vorhanden, nicht doppelt gezählt: ${schonDa.join(", ")}.` : ""}${kollegen.size ? ` Auch eingetragen bei: ${[...kollegen].join(", ")}.` : ""}${korrigiertBehalten.length
       ? ` Korrektur bleibt erhalten bei: ${korrigiertBehalten.join(", ")}.` : ""}${fremdeNamen.size
       ? ` Unbekannter Name auf dem Zettel: ${[...fremdeNamen].join(", ")} – ${istAdmin() ? "unter „Techniker“ zuordnen" : "Kerem oder Bünyamin ordnen ihn zu"}.` : ""}`, fremdeNamen.size > 0);
   }
@@ -3988,8 +4005,18 @@ Regeln:
     if (typ === "application/pdf") {
       const lib = await pdfjs();
       const doc = await lib.getDocument({ data: new Uint8Array(await quelle.arrayBuffer()), isEvalSupported: false }).promise;
-      let text = "";
-      for (let i = 1; i <= Math.min(doc.numPages, 5); i++) text += (await (await doc.getPage(i)).getTextContent()).items.map((x) => x.str).join(" ") + "\n";
+      const seiten = [];
+      for (let i = 1; i <= Math.min(doc.numPages, 5); i++) seiten.push((await (await doc.getPage(i)).getTextContent()).items);
+      const text = K.textAusSeiten(seiten);
+      // Eingescannt ohne Text: die erste Seite als Bild lesen
+      if (text.replace(/\s/g, "").length < 20 && S.sampleBilder) {
+        const seite = await doc.getPage(1), roh = seite.getViewport({ scale: 1 });
+        const sicht = seite.getViewport({ scale: Math.min(4, 2400 / Math.max(roh.width, roh.height)) });
+        const flaeche = document.createElement("canvas");
+        flaeche.width = Math.round(sicht.width); flaeche.height = Math.round(sicht.height);
+        await seite.render({ canvasContext: flaeche.getContext("2d"), viewport: sicht, background: "#fff" }).promise;
+        return belegLesen(await new Promise((ok) => flaeche.toBlob(ok, "image/jpeg", 0.92)), "image/jpeg");
+      }
       return S.sample.json(`${BELEG_PROMPT}\n\nText des Belegs (aus einer PDF-Datei):\n${text.slice(0, 20000)}`, { modelTier: "default" });
     }
     if (!S.sampleBilder) throw { code: "images_unavailable" };
@@ -4042,7 +4069,7 @@ Regeln:
       try {
         const a = await belegLesen(n.quelle, n.basis.typ);
         if (!a || typeof a !== "object") throw { code: "invalid_json" };
-        const r = K.belegAuswerten(a, auslesenKontext(k));
+        const r = K.belegAuswerten(a, { ...auslesenKontext(k), dateiname: n.basis.name });
         const datum = K.datumAus(a.anreise) || K.datumAus(a.datum);
         const hinweise = [...r.hinweise];
         // schon gebucht (auch über eine Kopie desselben Fotos)? Dann nicht noch einmal vorschlagen
@@ -4074,7 +4101,7 @@ Regeln:
     if (v.laeuft) {
       oeffneDialog(`<div class="dlg-kopf"><h2>Beleg wird gelesen</h2></div>
         <div class="dlg-inhalt"><div class="lesen">${bild}<div class="kreisel" aria-hidden="true"></div>
-          <p>Claude liest Betrag, Datum und Nächte aus.</p><p class="leise klein">Das dauert meist 10 bis 40 Sekunden. Der Beleg ist schon gespeichert.</p></div></div>`);
+          <p>${window.PLATTFORM ? "Die App" : "Claude"} liest Betrag, Datum und Nächte aus.</p><p class="leise klein">Das dauert bis zu 40 Sekunden. Der Beleg ist schon gespeichert.</p></div></div>`);
       return;
     }
     const a = v.auslesung || {};
