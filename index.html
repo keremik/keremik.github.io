@@ -22,8 +22,8 @@
 <script src="plattform.js"></script>
 <title>Techniker-Rechnungen</title>
 <style>
-/* Layout: Apple-Store-Sprache – hellgrauer Grund, weiße Karten mit großen Rundungen und weichem Schatten,
-   Systemschrift (SF Pro), zweifarbige Überschriften, blaue Pillen-Knöpfe, Milchglas-Leisten; iPhone: Tab-Leiste unten. */
+/* Layout: ruhige Listen statt langer Karten – eine Zeile je Einsatz/Rechnung, Einzelheiten erst beim Antippen,
+   eine Hauptaktion je Seite, Erklärungen nur eingeklappt; iPhone: vier Bereiche in der Leiste unten. */
 :root {
   --grund: #f5f5f7; --flaeche: #ffffff; --feld: #f5f5f7; --tinte: #1d1d1f; --leise: #6e6e73; --linie: #e5e5ea; --linie-stark: #d2d2d7;
   --akzent: #0071e3; --link: #0066cc; --akzent-weich: #e8f1fc; --akzent-tinte: #ffffff;
@@ -31,11 +31,11 @@
   --segment: #e8e8ed; --segment-aktiv: #ffffff;
   --glas: rgb(251 251 253 / .8); --glas-tab: rgb(250 250 252 / .88); --glas-linie: rgb(0 0 0 / .14);
   --warn: #b64400; --warn-grund: #fff2e8; --gut: #1a7f37; --gut-grund: #e9f6ec; --rot: #d70015; --rot-grund: #fdecee;
-  --schatten: 0 4px 14px rgb(0 0 0 / .06); --schatten-hoch: 0 10px 30px rgb(0 0 0 / .12);
+  --schatten: 0 1px 2px rgb(0 0 0 / .05); --schatten-hoch: 0 10px 30px rgb(0 0 0 / .12);
   --fokus: 0 0 0 4px rgb(0 125 250 / .35);
   --schrift: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --schrift-titel: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --radius: 18px; --radius-klein: 12px;
+  --radius: 16px; --radius-klein: 12px;
   --fahrt: #a9c8f5; --planung: #ff9f0a;
   --m1: #0071e3; --m2: #ff9500; --m3: #34c759; --m4: #af52de; --m5: #ff3b30; --m6: #30b0c7;
 }
@@ -68,10 +68,9 @@
 * { box-sizing: border-box; }
 body { background: var(--grund); color: var(--tinte); font: 400 16px/1.47 var(--schrift); letter-spacing: -.011em; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
 h1, h2, h3 { text-wrap: balance; margin: 0; font-family: var(--schrift-titel); }
-h1 { font-weight: 600; font-size: 2.5rem; line-height: 1.1; letter-spacing: -.02em; }
+h1 { font-weight: 700; font-size: 1.75rem; line-height: 1.15; letter-spacing: -.022em; }
 h1 .grau, h2 .grau { color: var(--leise); }
-@media (max-width: 720px) { h1 { font-size: 2rem; } }
-h2 { font-size: 1.3rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
+h2 { font-size: 1.12rem; font-weight: 600; letter-spacing: -.015em; line-height: 1.25; }
 h3 { font-size: 1.02rem; font-weight: 600; letter-spacing: -.01em; }
 p { margin: 0; }
 a { color: var(--link); text-decoration: none; }
@@ -82,13 +81,12 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
 /* Kopf: Milchglas wie die Apple-Navigation; die Glasfläche liegt auf ::before, damit die Tab-Leiste unten frei positioniert bleibt */
 .leiste { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; }
 .leiste::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--glas); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--glas-linie); }
-.leiste-innen { max-width: 1000px; margin: 0 auto; padding-inline: 22px; display: flex; align-items: center; gap: 16px; min-height: 52px; }
+.leiste-innen { max-width: 820px; margin: 0 auto; padding-inline: 22px; display: flex; align-items: center; gap: 16px; min-height: 52px; }
 .marke { color: var(--tinte); margin-right: auto; display: flex; align-items: center; gap: 9px; min-width: 0; }
 .marke:hover { text-decoration: none; }
 .marke svg { flex: none; }
 .marke-text { display: flex; align-items: baseline; gap: 6px; font-size: 1.06rem; letter-spacing: -.02em; white-space: nowrap; }
 .marke-name { font-weight: 600; }
-.marke-zusatz { color: var(--leise); font-weight: 400; }
 .reiter { display: flex; gap: 2px; }
 .reiter a { color: var(--tinte); opacity: .8; font-size: .82rem; padding: 8px 11px; border-radius: 980px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
 .reiter a:hover { opacity: 1; text-decoration: none; }
@@ -100,7 +98,7 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
   .reiter { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0;
     background: var(--glas-tab); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
     border-top: 1px solid var(--glas-linie); padding: 6px 4px calc(4px + env(safe-area-inset-bottom, 0px)); }
-  .reiter a { flex-direction: column; gap: 2px; font-size: .64rem; font-weight: 500; letter-spacing: 0; padding: 4px 2px; opacity: 1; color: var(--stahl); min-width: 0; }
+  .reiter a { flex-direction: column; gap: 2px; font-size: .7rem; font-weight: 500; letter-spacing: 0; padding: 4px 2px; opacity: 1; color: var(--leise); min-width: 0; }
   .reiter a span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
   .reiter a[aria-current="page"] { color: var(--akzent); background: transparent; font-weight: 500; }
   .reiter svg { display: block; }
@@ -108,11 +106,11 @@ button, input, select, textarea { font: inherit; color: inherit; letter-spacing:
   #meldung { bottom: calc(88px + env(safe-area-inset-bottom, 0px)) !important; }
 }
 
-main { max-width: 1000px; margin: 0 auto; padding-inline: 22px; padding-block: 36px 80px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
-@media (max-width: 720px) { main { padding-inline: 16px; padding-block: 24px 0; gap: 16px; } }
+main { max-width: 820px; margin: 0 auto; padding-inline: 22px; padding-block: 28px 80px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (max-width: 720px) { main { padding-inline: 16px; padding-block: 18px 0; gap: 14px; } }
 .karte { background: var(--flaeche); border: 0; border-radius: var(--radius); padding: 22px 24px; display: grid; gap: 14px; min-width: 0; box-shadow: var(--schatten); }
-@media (max-width: 720px) { .karte { padding: 20px 18px; } }
-.kopf { display: flex; align-items: flex-end; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
+@media (max-width: 720px) { .karte { padding: 16px; } }
+.kopf { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: space-between; }
 .leise { color: var(--leise); font-size: .94rem; }
 .klein { font-size: .82rem; }
 .zurueck { font-size: .94rem; }
@@ -147,36 +145,61 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; padding: 0; a
 .hinweis.info { background: var(--flaeche); color: var(--tinte); box-shadow: var(--schatten); }
 a.hinweis.info { color: var(--link); }
 
-/* Übersicht: Techniker wie eine iOS-Liste mit Avataren */
-.raster { display: grid; background: var(--flaeche); border-radius: var(--radius); box-shadow: var(--schatten); overflow: hidden; }
-.raster .techniker-karte { border-radius: 0; box-shadow: none; padding: 16px 44px 16px 18px; gap: 4px 14px; position: relative; grid-template-columns: 46px minmax(0, 1fr); align-items: center; }
-.raster .techniker-karte + .techniker-karte::before { content: ""; position: absolute; left: 78px; right: 0; top: 0; border-top: 1px solid var(--linie); }
-.techniker-karte { color: inherit; transition: background .2s; }
-.techniker-karte:hover { background: var(--feld); text-decoration: none; }
-.techniker-karte::after { content: ""; position: absolute; right: 22px; top: 50%; width: 8px; height: 8px; border-top: 2px solid var(--linie-stark); border-right: 2px solid var(--linie-stark); transform: translateY(-50%) rotate(45deg); }
-.tk-inhalt { display: grid; gap: 3px; min-width: 0; }
-.tk-inhalt h2 { font-size: 1.06rem; }
-.tk-inhalt .aktionen { gap: 2px 12px; }
-.avatar { width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 600 .95rem/1 var(--schrift-titel); letter-spacing: .02em;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--farbe, #8e8e93) 70%, #fff), var(--farbe, #8e8e93)); }
-.kuerzel { font-size: .72rem; font-weight: 600; letter-spacing: .04em; color: var(--leise); background: var(--feld); border-radius: 6px; padding: 2px 7px; vertical-align: middle; font-family: var(--schrift); }
+/* Kennzahlen oben auf der Seite */
+.werte { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); background: var(--flaeche); border-radius: var(--radius); box-shadow: var(--schatten); }
+.werte > * { display: grid; gap: 2px; align-content: start; padding: 13px 14px; min-width: 0; color: var(--tinte); }
+.werte > * + * { border-left: 1px solid var(--linie); }
+.werte a:hover { text-decoration: none; }
+.werte span { font-size: .8rem; color: var(--leise); }
+.werte b { font: 600 clamp(1.02rem, 4.6vw, 1.3rem)/1.2 var(--schrift-titel); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.werte small { font-size: .8rem; color: var(--leise); }
+.werte .fehlt, .werte .fehlt span { color: var(--warn); }
 
-.upload { display: grid; gap: 12px; justify-items: start; background: var(--flaeche); border-radius: var(--radius); padding: 22px 24px; box-shadow: var(--schatten); }
-@media (max-width: 720px) { .upload { padding: 20px 18px; } }
-.upload input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; }
+@media (max-width: 360px) { .werte > * { padding-inline: 9px; } .werte span { font-size: .74rem; } }
+
+/* Zeilenlisten: Techniker, Einsätze, Rechnungen, Menüs. Karte ohne Innenabstand, Zeile für Zeile antippbar */
+.karte.zeilen { padding: 0; gap: 0; overflow: hidden; }
+.karte.zeilen > * + * { border-top: 1px solid var(--linie); }
+.zeile, .zeilen > details > summary, .zeilen fieldset > details > summary { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 11px 16px; color: var(--tinte); font-size: 1rem; font-weight: 400; }
+a.zeile:hover { text-decoration: none; }
+@media (hover: hover) { .zeile:hover, .zeilen > details > summary:hover, .zeilen fieldset > details > summary:hover { background: var(--feld); } }
+.zeilen fieldset > details + details { border-top: 1px solid var(--linie); }
+.zeile::after, details > summary::after { content: ""; flex: none; width: 7px; height: 7px; border-top: 2px solid var(--stahl); border-right: 2px solid var(--stahl); transform: rotate(45deg); margin: 0 3px 0 auto; transition: transform .2s; }
+details > summary::after { transform: rotate(135deg) translate(-2px, 2px); }
+details[open] > summary::after { transform: rotate(-45deg) translate(-2px, 2px); }
+.zeile .mitte, summary .mitte { display: grid; gap: 1px; flex: 1; min-width: 0; }
+.mitte > b { font-weight: 600; letter-spacing: -.01em; }
+.mitte > span { font-size: .88rem; color: var(--leise); }
+.mitte > .fehlt { color: var(--warn); }
+.zeile .rechts, summary .rechts { display: grid; justify-items: end; gap: 3px; flex: none; text-align: right; font-variant-numeric: tabular-nums; }
+.rechts > b { font-weight: 600; white-space: nowrap; }
+.zeilen details > .innen { padding: 4px 16px 18px; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; color: #fff; font: 600 .84rem/1 var(--schrift-titel); letter-spacing: .02em; flex: none; background: var(--farbe, #8e8e93); }
+
+.knopf-zeile { appearance: none; border: 0; background: none; width: 100%; text-align: left; cursor: pointer; }
+
+/* Schnelle Aktionen auf der Techniker-Seite */
+.schnell { display: grid; gap: 10px; position: relative; }
+.schnell input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.schnell > .knopf { min-height: 52px; font-weight: 600; border-radius: 14px; }
+.schnell svg { width: 21px; height: 21px; flex: none; }
+.schnell-reihe { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+.schnell-knopf { appearance: none; border: 0; background: var(--flaeche); color: var(--tinte); box-shadow: var(--schatten); border-radius: 14px; min-height: 66px; padding: 9px 4px; display: grid; justify-items: center; align-content: center; gap: 4px; font-size: .88rem; font-weight: 500; cursor: pointer; text-align: center; }
+.schnell-knopf svg { color: var(--akzent); }
+.schnell-knopf[aria-expanded="true"] { background: var(--akzent-weich); }
+#upload-status:empty, #upload-status:empty + .fortschritt { display: none; }
+.breit { width: 100%; min-height: 50px; font-weight: 600; border-radius: 14px; }
 .fortschritt { height: 3px; border-radius: 2px; background: transparent; overflow: hidden; width: 100%; margin-top: -4px; }
 .fortschritt > i { display: block; height: 100%; background: var(--akzent); width: 0; transition: width .2s; }
 
-.woche { display: grid; gap: 0; padding: 0; overflow: hidden; }
-.woche-kopf { padding: 22px 24px 18px; display: grid; gap: 12px; border-bottom: 1px solid var(--linie); }
-.woche-titel { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
-.woche-titel h2 { font-size: 1.5rem; letter-spacing: -.02em; }
-.woche-fuss { padding: 16px 24px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-weight: 600; font-size: .98rem; background: var(--feld); font-variant-numeric: tabular-nums; }
-.einsatz { padding: 18px 24px; border-bottom: 1px solid var(--linie); display: grid; gap: 12px; }
-@media (max-width: 720px) { .woche-kopf, .einsatz, .woche-fuss { padding-inline: 18px; } }
-.einsatz-kopf { display: flex; gap: 2px 12px; align-items: baseline; flex-wrap: wrap; }
-.einsatz-kopf strong { font-weight: 600; font-size: 1.06rem; letter-spacing: -.015em; }
-.einsatz-kopf > span { color: var(--leise); font-size: .94rem; }
+.woche-kopf { padding: 14px 16px; display: grid; gap: 10px; }
+.woche-titel { display: flex; align-items: baseline; gap: 2px 8px; flex-wrap: wrap; }
+.woche-titel .leise { font-size: .88rem; }
+.woche-titel .summe { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.woche .aktionen .knopf { min-height: 44px; }
+.datum { width: 38px; flex: none; display: grid; justify-items: center; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.datum small { font-size: .74rem; color: var(--leise); }
+.datum b { font-size: 1.16rem; font-weight: 600; }
 .zeiten { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px 16px; }
 .zeiten div { display: grid; gap: 0; }
 .zeiten span { font-size: .76rem; color: var(--leise); }
@@ -197,11 +220,9 @@ a.hinweis.info { color: var(--link); }
 .beleg-gross img { width: auto; max-width: calc(100% - 40px); max-height: 70vh; object-fit: contain; border-radius: var(--radius-klein); background: var(--feld); }
 .chip button { border: 0; background: none; color: var(--leise); font-size: 1rem; line-height: 1; padding: 0 0 0 2px; cursor: pointer; min-height: 0; }
 .chip button:hover { color: var(--rot); }
-details > summary { cursor: pointer; color: var(--link); font-weight: 400; font-size: .98rem; list-style: none; padding: 4px 0; }
+details > summary { cursor: pointer; font-weight: 500; font-size: .98rem; list-style: none; padding: 8px 0; min-height: 44px; display: flex; align-items: center; gap: 10px; }
 details > summary::-webkit-details-marker { display: none; }
-details > summary::before { content: "+ "; }
-details[open] > summary::before { content: "– "; }
-details > form, details > div { margin-top: 14px; }
+details > form, details > div { margin-top: 10px; }
 
 .liste { display: grid; gap: 0; }
 .liste-zeile { display: flex; gap: 10px 14px; align-items: center; justify-content: space-between; padding: 14px 0; border-top: 1px solid var(--linie); flex-wrap: wrap; }
@@ -227,34 +248,14 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .zeile-edit { background: var(--feld); border-radius: var(--radius-klein); padding: 14px; display: grid; gap: 12px; }
 
 /* Rechnungen */
-.kacheln { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--flaeche); border-radius: var(--radius); box-shadow: var(--schatten); overflow: hidden; }
-.kachel { appearance: none; text-align: left; border: 0; border-left: 1px solid var(--linie); background: transparent; padding: 18px 20px; display: grid; gap: 2px; cursor: pointer; color: var(--tinte); min-width: 0; transition: background .2s; }
-.kachel:first-child { border-left: 0; }
-.kachel:hover { background: var(--feld); }
-.kachel span { font-size: .82rem; font-weight: 600; color: var(--leise); }
-.kachel b { font-family: var(--schrift-titel); font-weight: 600; font-size: clamp(1.15rem, 5.4vw, 1.75rem); letter-spacing: -.02em; line-height: 1.15; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.kachel small { color: var(--leise); font-size: .8rem; }
-.kachel.warn b { color: var(--warn); }
-.kachel.gut b { color: var(--gut); }
-.kachel[aria-pressed="true"] { background: var(--akzent-weich); }
-@media (max-width: 420px) { .kachel { padding: 14px 12px; } }
 .filter { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .segment { display: inline-flex; background: var(--segment); border-radius: 9px; padding: 2px; gap: 0; max-width: 100%; overflow-x: auto; }
-.segment button, .filter > button { appearance: none; border: 0; background: transparent; color: var(--tinte); border-radius: 7px; padding: 6px 13px; font-weight: 500; font-size: .84rem; cursor: pointer; min-height: 32px; white-space: nowrap; letter-spacing: -.005em; }
+.segment button, .filter > button { appearance: none; border: 0; background: transparent; color: var(--tinte); border-radius: 7px; padding: 6px 12px; font-weight: 500; font-size: .84rem; cursor: pointer; min-height: 38px; white-space: nowrap; letter-spacing: -.005em; }
 .segment button[aria-pressed="true"], .filter > button[aria-pressed="true"] { background: var(--segment-aktiv); box-shadow: 0 3px 8px rgb(0 0 0 / .12), 0 3px 1px rgb(0 0 0 / .04); font-weight: 600; }
-.filter select { width: auto; max-width: 100%; min-height: 36px; padding: 6px 12px; border-radius: 9px; font-size: .9rem; border-color: var(--linie); background: var(--feld); }
-.rechnung { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 14px; align-items: start; padding: 18px 0; border-top: 1px solid var(--linie); }
-.rechnung:first-child { border-top: 0; padding-top: 6px; }
-.rechnung .text { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 3px; }
-.rechnung .text > div:first-child { font-size: 1.04rem; }
-.rechnung .betrag { font-weight: 600; font-size: 1.1rem; letter-spacing: -.015em; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
-.rechnung .aktionen { grid-column: 1 / -1; gap: 6px; }
-.rechnung .aktionen .knopf { min-height: 34px; font-size: .9rem; padding-inline: 14px; }
-.rechnung .aktionen .knopf.still { padding-inline: 8px; }
-.rechnung .status-knopf { min-height: 34px; }
-.rechnung .aktionen [data-aktion="rechnung-loeschen"] { margin-left: auto; color: var(--leise); }
-.status-knopf { appearance: none; border: 0; border-radius: 980px; padding: 4px 14px 4px 12px; font-weight: 600; font-size: .84rem; cursor: pointer; min-height: 34px; min-width: 96px;
-  background: var(--zweit); color: var(--tinte); display: inline-flex; align-items: center; justify-content: center; gap: 7px; margin-right: 4px; }
+.filter select, .kopf select { width: auto; max-width: 100%; min-height: 42px; padding: 6px 12px; border-radius: 9px; font-size: .9rem; border-color: var(--linie); background: var(--feld); }
+.status-knopf { appearance: none; border: 0; border-radius: 980px; padding: 4px 12px 4px 10px; font-weight: 600; font-size: .82rem; cursor: pointer; min-height: 34px;
+  background: var(--zweit); color: var(--tinte); display: inline-flex; align-items: center; justify-content: center; gap: 7px; position: relative; }
+.status-knopf::after { content: ""; position: absolute; inset: -5px; }
 .status-knopf::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--akzent); flex: none; }
 .status-knopf.ueberfaellig { color: var(--warn); background: var(--warn-grund); }
 .status-knopf.ueberfaellig::before { background: var(--warn); }
@@ -299,14 +300,12 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 @media (prefers-reduced-motion: reduce) { .kreisel { animation: none; } }
 .beleg-upload { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--linie); padding-top: 14px; width: 100%; }
 /* Ordner */
-.ordner summary { display: flex; align-items: center; gap: 14px; cursor: pointer; list-style: none; color: var(--tinte); font-size: 1rem; padding: 0; }
-.ordner summary::before { display: none; }
 .ordner summary::-webkit-details-marker { display: none; }
 .ordner-symbol { width: 30px; height: 23px; border-radius: 4px; background: linear-gradient(180deg, #6cc3ff, #2f9bf0); position: relative; flex: none; margin-top: 5px; }
 .ordner-symbol::before { content: ""; position: absolute; left: 0; top: -5px; width: 13px; height: 7px; border-radius: 3px 3px 0 0; background: #4fb0f7; }
 .ordner-titel { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; gap: 1px; }
 .ordner-titel b { font-weight: 600; }
-.dateiliste { list-style: none; margin: 16px 0 6px 44px; padding: 0; display: grid; gap: 9px; font-size: .94rem; }
+.dateiliste { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 9px; font-size: .94rem; }
 .dateiliste li { overflow-wrap: anywhere; padding-left: 14px; position: relative; }
 .dateiliste li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--stahl); }
 .knopf-link { appearance: none; border: 0; background: none; padding: 0; color: var(--link); font: inherit; text-align: left; cursor: pointer; }
@@ -314,8 +313,8 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 
 /* Kalender */
 .monat-kopf, .woche-nav { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.monat-kopf h2, .woche-nav h2 { font-size: 1.3rem; text-align: center; flex: 1; }
-.pfeil { appearance: none; border: 0; background: var(--zweit); color: var(--tinte); border-radius: 50%; width: 38px; height: 38px; font-size: 1.15rem; cursor: pointer; flex: none; }
+.monat-kopf h2, .woche-nav h2 { font-size: 1.12rem; text-align: center; flex: 1; }
+.pfeil { appearance: none; border: 0; background: var(--zweit); color: var(--tinte); border-radius: 50%; width: 44px; height: 44px; font-size: 1.2rem; cursor: pointer; flex: none; }
 .pfeil:hover { background: var(--zweit-hover); }
 .monat { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .monat .wt { font-size: .7rem; font-weight: 600; color: var(--leise); text-align: center; padding-bottom: 4px; }
@@ -327,11 +326,12 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .tag-zelle .nr { font-weight: 500; font-size: .92rem; font-variant-numeric: tabular-nums; }
 .tag-zelle .punkte { display: flex; gap: 2px; flex-wrap: wrap; justify-content: center; }
 .punkt { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex: none; }
-.tag-zelle .std { font-size: .64rem; color: var(--leise); font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -.01em; }
+.tag-zelle .std { font-size: .7rem; color: var(--leise); font-variant-numeric: tabular-nums; white-space: nowrap; letter-spacing: -.01em; }
 .legende { display: flex; gap: 14px; flex-wrap: wrap; font-size: .8rem; color: var(--leise); align-items: center; }
 .legende i { display: inline-block; width: 16px; height: 6px; border-radius: 3px; vertical-align: middle; margin-right: 6px; }
-.kal-tag { display: grid; gap: 10px; padding: 18px 0; border-top: 1px solid var(--linie); scroll-margin-top: 120px; }
+.kal-tag { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid var(--linie); scroll-margin-top: 120px; }
 .kal-tag:first-of-type { border-top: 0; }
+.kal-tag.ruhig h3 { font-weight: 400; color: var(--leise); }
 .kal-tag-kopf { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .kal-tag-kopf h3 { font-size: 1rem; }
 .kal-eintrag { display: grid; gap: 6px; }
@@ -359,7 +359,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .diff { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
 .diff.plus { color: var(--gut); }
 .diff.minus { color: var(--rot); }
-.tag-zelle .diff { font-size: .62rem; line-height: 1.1; }
+.tag-zelle .diff { font-size: .68rem; line-height: 1.1; }
 .tag-zelle.feiertag .nr, .ft-legende { color: var(--rot); }
 .tag-zelle.heute.feiertag .nr { color: #fff; }
 .tag-zelle .ft { font-size: .56rem; font-weight: 600; color: var(--rot); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
@@ -373,12 +373,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .soll-zeile { font-size: .84rem; color: var(--leise); font-variant-numeric: tabular-nums; }
 .kal-zeile.fehlt { font-size: .9rem; gap: 6px 12px; }
 .kal-zeile.fehlt .wer { font-weight: 400; }
-.mo-liste { display: grid; gap: 0; }
-.mo-person { display: grid; gap: 8px; padding: 16px 0; border-top: 1px solid var(--linie); }
-.mo-person:first-child { border-top: 0; padding-top: 4px; }
-.mo-kopf { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
-.mo-kopf .wer { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
-.diff.gross { font-size: 1.15rem; letter-spacing: -.01em; }
+.mo-person { display: grid; gap: 12px; }
 .mo-zahlen { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--feld); border-radius: var(--radius-klein); }
 .mo-zahlen > div { display: grid; gap: 2px; padding: 10px 12px; min-width: 0; }
 .mo-zahlen span { font-size: .76rem; font-weight: 600; color: var(--leise); }
@@ -390,6 +385,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .leer { text-align: center; padding: 40px 22px; display: grid; gap: 10px; justify-items: center; }
 .leer h2 { font-size: 1.5rem; }
 .leer .leise { max-width: 42ch; }
+.leer h2 + .leise { margin-top: -4px; }
 .leer .symbol { width: 42px; height: 52px; border: 2px solid var(--linie-stark); border-radius: 6px; position: relative; }
 .leer .symbol::after { content: ""; position: absolute; left: 9px; right: 9px; top: 13px; height: 20px; background: repeating-linear-gradient(var(--linie-stark) 0 2px, transparent 2px 7px); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -398,30 +394,22 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
    als ihr breitester Inhalt (z. B. lange Namen in Auswahllisten) – nichts ragt über den Rand */
 #app, #dialog { overflow-wrap: anywhere; }
 select { max-width: 100%; text-overflow: ellipsis; }
-.karte, .liste, .einsatz, .woche-kopf, .rechnung .text { grid-template-columns: minmax(0, 1fr); }
+.karte, .liste, .woche-kopf { grid-template-columns: minmax(0, 1fr); }
 .liste-zeile > *, .filter > * { min-width: 0; }
 .chip { white-space: normal; max-width: 100%; }
 .bezahlt-datum { flex-wrap: wrap; max-width: 100%; }
 .bezahlt-datum input { min-width: 0; max-width: 100%; }
-/* Summen-Kacheln: auf dem Handy untereinander, Betrag rechts – fünfstellige Summen passen sonst nicht */
-@media (max-width: 480px) {
-  .kacheln { grid-template-columns: minmax(0, 1fr); }
-  .kachel { border-left: 0; border-top: 1px solid var(--linie); grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0 12px; padding: 14px 18px; }
-  .kachel:first-child { border-top: 0; }
-  .kachel b { font-size: 1.3rem; grid-row: 1 / span 2; grid-column: 2; align-self: center; }
-}
 </style>
 
 <header class="leiste">
   <div class="leiste-innen">
     <a class="marke" href="#uebersicht">
       <svg width="26" height="30" viewBox="0 0 26 30" aria-hidden="true"><path d="M13 1.5 24 5.4v8.4c0 7.3-4.6 12.2-11 14.7C6.6 26 2 21.1 2 13.8V5.4Z" fill="var(--akzent)"/><path d="M13 9.2 19 14v6.6H7V14Z" fill="var(--flaeche)"/><rect x="11.2" y="15.6" width="3.6" height="5" rx="1" fill="var(--akzent)"/></svg>
-      <span class="marke-text"><span class="marke-name">Best Home</span><span class="marke-zusatz" id="marke-text">Rechnungen</span></span>
+      <span class="marke-text"><span class="marke-name">Best Home</span></span>
     </a>
     <nav class="reiter" aria-label="Bereiche">
-      <a href="#uebersicht" data-reiter="uebersicht"><svg class="ic-admin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="16.8" cy="9.2" r="2.4"/><path d="M15.8 14.2c2.3.1 4 1.6 4.7 4.3"/></svg><svg class="ic-technik" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M8.5 10h7M8.5 13.5h7M8.5 17h4"/></svg><span class="reiter-text">Techniker</span></a>
+      <a href="#uebersicht" data-reiter="uebersicht"><svg class="ic-admin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 11 12 4l8 7v8.5a1 1 0 0 1-1 1h-4.5V15h-5v5.5H5a1 1 0 0 1-1-1Z"/></svg><svg class="ic-technik" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5M8.5 10h7M8.5 13.5h7M8.5 17h4"/></svg><span class="reiter-text">Start</span></a>
       <a href="#rechnungen" data-reiter="rechnungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6Z"/><path d="M14.5 3v4.5H19M9 12h7M9 15.5h7M9 19h4"/></svg><span>Rechnungen</span></a>
-      <a href="#ordner" data-reiter="ordner"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7.5V18a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V9a1.5 1.5 0 0 0-1.5-1.5H12L10 5H4.5A1.5 1.5 0 0 0 3 6.5Z"/></svg><span>Ordner</span></a>
       <a href="#kalender" data-reiter="kalender"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/></svg><span>Kalender</span></a>
       <a href="#einstellungen" data-reiter="einstellungen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Einstellungen</span></a>
     </nav>
@@ -2459,12 +2447,11 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       const r = a.dataset.reiter;
       a.hidden = !S.rolle || S.rolle === "wartet" ? true : admin ? false : !["uebersicht", "kalender"].includes(r);
       if (r === "uebersicht") {
-        a.querySelector(".reiter-text").textContent = admin ? "Techniker" : "Meine Einsätze";
+        a.querySelector(".reiter-text").textContent = admin ? "Start" : "Einsätze";
         a.querySelector(".ic-admin").toggleAttribute("hidden", !admin); a.querySelector(".ic-technik").toggleAttribute("hidden", admin);
         a.href = admin ? "#uebersicht" : `#t-${S.meinK}`;
       }
     }
-    $("#marke-text").textContent = admin ? "Rechnungen" : "Auftragszettel";
     $(".marke").href = admin ? "#uebersicht" : S.meinK ? `#t-${S.meinK}` : "#";
   }
 
@@ -2522,7 +2509,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const schluesselAnsicht = `${v.name}|${v.k || v.nummer || ""}`;
     if (v.name !== "frei" && S.entwurf && S.entwurf.nummer) { S.entwurf = null; S.entwurfFehler = null; } // Bearbeiten verlassen = verwerfen
     for (const a of document.querySelectorAll("[data-reiter]")) {
-      const aktiv = a.dataset.reiter === (v.name === "techniker" ? "uebersicht" : v.name === "frei" ? "rechnungen" : v.name);
+      const aktiv = a.dataset.reiter === (v.name === "techniker" ? "uebersicht" : ["frei", "ordner"].includes(v.name) ? "rechnungen" : v.name);
       if (aktiv) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
     }
     const app = $("#app");
@@ -2546,7 +2533,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       app.innerHTML = `<section class="karte leer"><h2>Diese Ansicht lässt sich nicht anzeigen</h2>
         <p class="leise">Ein Eintrag enthält Daten, mit denen die App nicht rechnen kann. Es wurde nichts verändert.</p>
         <p class="hinweis">${esc(e && e.message ? e.message : String(e))}</p>
-        <p><a class="knopf zweit" href="#einstellungen">Einstellungen</a> <a class="knopf zweit" href="#uebersicht">Techniker</a></p></section>`;
+        <p><a class="knopf zweit" href="#einstellungen">Einstellungen</a> <a class="knopf zweit" href="#uebersicht">Start</a></p></section>`;
     }
     for (const d of app.querySelectorAll("details[data-key]")) d.open = S.offeneDetails.has(d.dataset.key);
     eingabenZurueck(app, werte);
@@ -2619,43 +2606,32 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       const e = einsaetzeVon(k);
       const offen = offeneWochenVon(k).length;
       const warn = e.reduce((n, x) => n + x.warnungen.length, 0);
-      const eigene = Object.values(S.rechnungen).filter((r) => r.techniker === k);
-      const letzte = eigene.sort((a, b) => (a.nummer < b.nummer ? 1 : -1))[0];
-      const unbezahlt = offenSumme(eigene);
       const initialen = t.name.split(/\s+/).filter(Boolean).map((x) => x[0]).slice(0, 1).concat(t.name.split(/\s+/).filter(Boolean).slice(-1).map((x) => x[0])).join("").toUpperCase();
-      return `<a class="karte techniker-karte" href="#t-${esc(k)}">
+      return `<a class="zeile" href="#t-${esc(k)}">
         <span class="avatar" style="--farbe:${farben[k]}" aria-hidden="true">${esc(initialen)}</span>
-        <div class="tk-inhalt">
-        <h2>${esc(t.name)}</h2>
-        <div class="leise">${zettelVon(k).length} Auftragszettel · ${e.length} Einsätze</div>
-        <div class="aktionen">
-          ${offen ? `<span class="chip">${offen} Woche${offen > 1 ? "n" : ""} offen</span>` : `<span class="chip gut">alles abgerechnet</span>`}
-          ${unbezahlt.offen.length ? `<span class="chip ${unbezahlt.ueber.length ? "warn" : "grau"}">${unbezahlt.offen.length} Rechnung${unbezahlt.offen.length > 1 ? "en" : ""} unbezahlt</span>` : ""}
-          ${warn ? `<span class="chip warn">${warn} Hinweis${warn > 1 ? "e" : ""}</span>` : ""}
-        </div>
-        ${letzte ? `<div class="leise klein">Letzte Rechnung ${esc(letzte.nummer)} · ${esc(K.euro(letzte.brutto))}</div>` : ""}
-        </div>
-      </a>`;
+        <span class="mitte"><b>${esc(t.name)}</b>
+          <span>${offen ? `${offen} Woche${offen > 1 ? "n" : ""} offen` : e.length ? "alles abgerechnet" : "noch keine Einsätze"}</span></span>
+        ${warn ? `<span class="chip warn">${warn} Hinweis${warn > 1 ? "e" : ""}</span>` : ""}</a>`;
     }).join("");
     return `
-      <div class="kopf"><h1>Techniker. <span class="grau">Einsätze und Wochen im Blick.</span></h1>
-        ${offenGesamt && S.kannSchreiben ? `<button class="knopf" data-aktion="alle-abrechnen" ${S.beschaeftigt.has("alle") ? "disabled" : ""}>${offenGesamt} offene Woche${offenGesamt > 1 ? "n" : ""} abrechnen</button>` : ""}</div>
+      <h1>Übersicht</h1>
+      ${(() => { const o = offenSumme(Object.values(S.rechnungen)); return `<div class="werte">
+        <div><span>Noch abzurechnen</span><b>${offenGesamt} Woche${offenGesamt === 1 ? "" : "n"}</b></div>
+        <a href="#rechnungen" class="${o.ueber.length ? "fehlt" : ""}"><span>${o.ueber.length ? `${o.ueber.length} überfällig` : "Unbezahlt"}</span><b>${esc(K.euro(o.ueber.length ? o.ueberBetrag : o.betrag))}</b></a></div>`; })()}
+      ${offenGesamt && S.kannSchreiben ? `<button class="knopf breit" data-aktion="alle-abrechnen" ${S.beschaeftigt.has("alle") ? "disabled" : ""}>${offenGesamt} Woche${offenGesamt > 1 ? "n" : ""} abrechnen</button>` : ""}
       ${nurLesen()}
       ${abschnittFreigaben()}
       ${abschnittUnbekannteNamen()}
-      ${(() => { const o = offenSumme(Object.values(S.rechnungen)); return o.offen.length
-        ? `<a class="hinweis ${o.ueber.length ? "" : "info"}" href="#rechnungen" style="text-decoration:none">${o.offen.length} Rechnung${o.offen.length > 1 ? "en" : ""} offen · ${esc(K.euro(o.betrag))}${o.ueber.length ? ` – davon ${o.ueber.length} überfällig (${esc(K.euro(o.ueberBetrag))})` : ""} →</a>` : ""; })()}
-      ${ks.length ? `<div class="raster">${karten}</div>` : `<section class="karte leer"><div class="symbol" aria-hidden="true"></div>
+      ${ks.length ? `<section class="karte zeilen" aria-label="Techniker">${karten}</section>` : `<section class="karte leer"><div class="symbol" aria-hidden="true"></div>
         <h2>Noch keine Techniker</h2><p class="leise">Lege unten den ersten Techniker an. Danach lädst du seine Auftragszettel hoch.</p></section>`}
-      ${S.kannSchreiben ? `<section class="karte">
+      ${S.kannSchreiben ? `<section class="karte zeilen">
         <details ${ks.length ? 'data-key="techniker-neu"' : "open"}><summary>Techniker anlegen</summary>
-        <form data-form="techniker" class="felder">
+        <form data-form="techniker" class="felder innen">
           <label>Name (wie auf dem Auftragszettel)<input name="name" required autocomplete="off" placeholder="Vorname Nachname" id="neu-name"></label>
           <label>Kürzel<input name="kuerzel" required maxlength="10" autocomplete="off" placeholder="z. B. KI" id="neu-kuerzel"></label>
           <button class="knopf">Anlegen</button>
         </form></details>
-      </section>` : ""}
-      <p class="leise klein">Nächste Rechnungsnummer: <b>${esc(naechsteNummerAnzeige())}</b> · Stundensatz ${esc(K.euro(einst().stundensatz))} netto · Kilometer ${esc(K.euro(einst().km_satz))}</p>`;
+      </section>` : ""}`;
   }
 
   function einsatzKarte(k, e) {
@@ -2684,17 +2660,22 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       ${S.kannSchreiben ? `<label class="beleg neu" for="${belegId}" aria-busy="${laedt}">${laedt ? "lädt …" : "+ Foto"}</label>
         <input type="file" class="beleg-datei" id="${belegId}" accept="image/*,application/pdf" multiple data-beleg-einsatz="${esc(e.schluessel)}" data-techniker="${esc(k)}">` : ""}
     </div>` : "";
-    return `<div class="einsatz">
-      <div class="einsatz-kopf">
-        <strong>${WOCHENTAG[d.getUTCDay()]} ${esc(e.datum)}</strong>
-        <span>${e.auftrags_nr ? `Auftrag ${esc(e.auftrags_nr)}` : ""} ${esc(e.kunde)}</span>
-        ${e.manuell ? `<span class="chip grau">ohne Zettel</span>` : ""}
-      </div>
+    const teile = [e.anfahrt, e.arbeit, e.abfahrt].filter(Boolean);
+    const vonBis = teile.length ? `${teile[0].split("-")[0]} – ${teile[teile.length - 1].split("-")[1]}` : "ohne Zeiten";
+    const extra = [e.kosten.length ? "Kosten" : "", belege.length ? `${belege.length} Beleg${belege.length > 1 ? "e" : ""}` : "", e.planung_stunden ? `+ ${stdText(e.planung_stunden)} Std. Planung` : ""].filter(Boolean);
+    return `<details class="einsatz" data-key="e:${esc(k)}:${esc(e.schluessel)}"><summary>
+        <span class="datum"><small>${WOCHENTAG[d.getUTCDay()]}</small><b>${d.getUTCDate()}</b></span>
+        <span class="mitte"><b>${esc(e.kunde || e.bezeichnung || "Einsatz")}</b>
+          <span class="zeit">${esc([vonBis, ...extra].join(" · "))}</span>
+          ${e.warnungen.length ? `<span class="fehlt">${e.warnungen.length === 1 ? "1 Hinweis" : `${e.warnungen.length} Hinweise`}</span>` : ""}</span>
+        <span class="rechts"><b>${esc(stdText(e.stunden))} Std.</b></span></summary>
+      <div class="innen">
+      <div class="leise">${[esc(e.datum), e.auftrags_nr ? `Auftrag ${esc(e.auftrags_nr)}` : "", e.manuell ? "ohne Zettel" : ""].filter(Boolean).join(" · ")}</div>
       ${zeiten}
       ${e.warnungen.map((w) => `<div class="hinweis">${esc(w)}</div>`).join("")}
       <div class="kosten">${kosten}</div>
       ${belegHtml}
-      ${S.kannSchreiben ? `<details data-key="${esc(key)}"><summary>Kosten (Parken, Hotel …)</summary>
+      ${S.kannSchreiben ? `<details data-key="${esc(key)}"><summary>Kosten eintragen</summary>
         <form data-form="kosten" class="felder" data-einsatz="${esc(e.schluessel)}" data-techniker="${esc(k)}">
           <label>Art<input name="bezeichnung" list="kostenarten" required placeholder="Parkkosten" id="kb-${esc(docId(e.schluessel))}"></label>
           <label>Betrag €<input name="betrag" inputmode="decimal" required placeholder="4,20" id="kp-${esc(docId(e.schluessel))}"></label>
@@ -2702,7 +2683,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           <button class="knopf zweit">Hinzufügen</button>
         </form></details>` : ""}
       ${e.manuell && S.kannSchreiben && istAdmin() ? `<div class="aktionen">${loeschKnopf("einsatz-loeschen", e.id, "Einsatz löschen")}</div>` : ""}
-    </div>`;
+    </div></details>`;
   }
 
   function belegeOhneEinsatz(k, alle) {
@@ -2712,10 +2693,15 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     if (!liste.length) return "";
     for (const [, b] of liste) dateiUrlLaden(b.datei);
     return `<section class="karte"><h2>Belege ohne Einsatz</h2>
-      <p class="leise">Noch keinem Einsatz zugeordnet, z. B. Material ohne Auftragsnummer. Antippen, um zuzuordnen${S.sample ? " oder auszulesen" : ""}.</p>
+      <p class="leise">Zum Zuordnen antippen.</p>
       <div class="belege">${liste.map(([id, b], i) => `<button class="beleg" data-aktion="beleg-ansehen" data-id="${esc(id)}" aria-label="Beleg ${i + 1} ansehen">${b.typ === "application/pdf"
         ? "PDF" : belegUrl(b) ? `<img src="${esc(belegUrl(b))}" alt="" loading="lazy">` : "…"}</button>`).join("")}</div></section>`;
   }
+
+  const SYMBOLE = { hoch: "M12 16V4m-5 5 5-5 5 5M4 16v3a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-3", plus: "M12 5v14M5 12h14", uhr: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17ZM12 7.5V12l3 2",
+    foto: "M4 8a1.5 1.5 0 0 1 1.5-1.5H8L9.5 4h5L16 6.5h2.500A1.500 1.500 0 0 1 20 8v10a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18ZM12 9.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7Z",
+    sonne: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M5.300 18.700l1.400-1.400M17.300 6.700l1.400-1.400" };
+  const symbol = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${SYMBOLE[n]}"/></svg>`;
 
   function loeschKnopf(aktion, id, text) {
     const bestaetigen = S.loeschBestaetigung === `${aktion}:${id}`;
@@ -2745,22 +2731,21 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       const status = !istAdmin() ? "" : r ? (veraltet ? `<span class="chip warn">Zettel geändert – neu erstellen?</span>`
         : nachgereicht ? `<span class="chip warn">Rechnung ${esc(r.nummer)} · bearbeitet – Zettel oder Kosten seitdem geändert, bitte prüfen</span>`
         : `<span class="chip ${zs === "bezahlt" ? "gut" : zs === "ueberfaellig" ? "warn" : ""}">Rechnung ${esc(r.nummer)}${r.bearbeitet ? " · bearbeitet" : ""} · ${zs === "bezahlt" ? "bezahlt" : zs === "ueberfaellig" ? "überfällig" : "offen"}</span>`)
-        : abgeschlossen ? `<span class="chip">noch nicht abgerechnet</span>` : `<span class="chip grau">Woche läuft noch</span>`;
+        : abgeschlossen ? `<span class="chip">nicht abgerechnet</span>` : `<span class="chip grau">Woche läuft noch</span>`;
       const busy = S.beschaeftigt.has(`r:${k}:${woche}`);
-      const knoepfe = !istAdmin() ? "" : [
-        r ? `<button class="knopf zweit" data-aktion="vorschau" data-nummer="${esc(r.nummer)}">Ansehen</button>` : "",
-        r && S.downloads ? `<button class="knopf still" data-aktion="pdf-speichern" data-nummer="${esc(r.nummer)}">PDF speichern</button>` : "",
-        r && S.kannSchreiben ? `<a class="knopf still" href="#frei-${esc(r.nummer)}">Bearbeiten</a>` : "",
-        S.kannSchreiben ? `<button class="knopf ${S.loeschBestaetigung === neuMarke ? "gefahr" : r && !veraltet ? "still" : ""}" data-aktion="rechnung" data-k="${esc(k)}" data-woche="${esc(woche)}" ${busy ? "disabled" : ""}>${busy ? "Wird erstellt …"
-          : S.loeschBestaetigung === neuMarke ? (r && r.bezahlt ? "Wirklich? Rechnung ist schon bezahlt" : r && r.bearbeitet ? "Wirklich? Deine Änderungen gehen verloren" : "Wirklich? Die Rechnung wird ersetzt") : r ? "Neu erstellen" : "Rechnung erstellen"}</button>` : "",
-      ].join("");
-      return `<section class="karte woche">
+      const erstellen = !S.kannSchreiben ? "" : `<button class="knopf ${S.loeschBestaetigung === neuMarke ? "gefahr" : r && !veraltet ? "still" : !r && !abgeschlossen ? "zweit" : ""}" data-aktion="rechnung" data-k="${esc(k)}" data-woche="${esc(woche)}" ${busy ? "disabled" : ""}>${busy ? "Wird erstellt …"
+        : S.loeschBestaetigung === neuMarke ? (r && r.bezahlt ? "Wirklich? Rechnung ist schon bezahlt" : r && r.bearbeitet ? "Wirklich? Deine Änderungen gehen verloren" : "Wirklich? Die Rechnung wird ersetzt") : r ? "Neu erstellen" : "Rechnung erstellen"}</button>`;
+      const knoepfe = !istAdmin() ? "" : !r ? `<div class="aktionen">${erstellen}</div>` : `<div class="aktionen">
+          <button class="knopf zweit" data-aktion="vorschau" data-nummer="${esc(r.nummer)}">Ansehen</button>
+          ${S.downloads ? `<button class="knopf zweit" data-aktion="pdf-speichern" data-nummer="${esc(r.nummer)}">PDF</button>` : ""}
+          ${S.kannSchreiben ? `<a class="knopf still" href="#frei-${esc(r.nummer)}">Bearbeiten</a>` : ""}${erstellen}</div>`;
+      return `<section class="karte zeilen woche">
         <div class="woche-kopf">
-          <div class="woche-titel"><h2>KW ${esc(woche.slice(-2))}</h2><span class="leise">${esc(K.datumText(mo).slice(0, 6))}–${esc(K.datumText(so))}</span> ${status}</div>
-          <div class="aktionen">${knoepfe}</div>
+          <div class="woche-titel"><h2>KW ${esc(woche.slice(-2))}</h2><span class="leise">${esc(K.datumText(mo).slice(0, 6))} – ${esc(K.datumText(so).slice(0, 6))}</span><span class="summe">${esc(stdText(daten.stunden))} Std.</span></div>
+          ${istAdmin() ? `<div class="woche-titel">${status}<span class="leise summe">${esc(String(Math.round(daten.km)))} km · ${esc(K.euro(daten.netto))} netto</span></div>` : ""}
+          ${knoepfe}
         </div>
         ${liste.map((x) => einsatzKarte(k, x)).join("")}
-        <div class="woche-fuss"><span>${esc(K.zahl(daten.stunden))} Std. · ${esc(String(Math.round(daten.km)))} km</span>${istAdmin() ? `<span>${esc(K.euro(daten.netto))} netto</span>` : ""}</div>
       </section>`;
     }).join("") + (verborgen ? `<button class="knopf zweit" data-aktion="wochen-mehr" data-k="${esc(k)}">${verborgen} ältere Woche${verborgen > 1 ? "n" : ""} anzeigen</button>` : "");
     const admin = istAdmin();
@@ -2778,27 +2763,27 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
         </div></div>`;
     }).join("");
     return `
-      ${admin ? `<a class="zurueck" href="#uebersicht">← Alle Techniker</a>` : ""}
-      <div class="kopf"><h1>${admin ? `${esc(t.name)}. <span class="grau">Einsätze nach Woche.</span>` : `Deine Einsätze. <span class="grau">${esc(t.name)}</span>`}</h1></div>
-      ${admin ? "" : `<p class="leise klein">Hier siehst du deine Einsätze. Rechnungen und abgerechnete Beträge sehen nur Kerem und Bünyamin.</p>`}
+      ${admin ? `<a class="zurueck" href="#uebersicht">‹ Übersicht</a>` : ""}
+      <h1>${admin ? esc(t.name) : "Meine Einsätze"}</h1>
       ${nurLesen()}
-      ${S.kannSchreiben ? `<section class="upload">
-        <h2>Auftragszettel hochladen</h2>
-        <p class="leise">PDFs aus Dateien, Mail oder iCloud – gern mehrere auf einmal, auch Rückfahrt-Zettel. Zeiten, km und „ibs intern“ liest die App selbst. Steht ein Kollege mit auf dem Zettel, erscheint der Einsatz auch bei ihm.</p>
-        <label class="knopf" for="datei-wahl">PDFs auswählen</label>
+      ${(() => { const p = personDaten(k), [mo, so] = K.wocheZeitraum(K.wocheVon(utcHeute())), jahr = utcHeute().getUTCFullYear(), saldo = stundenSaldo(k, p);
+        return `<div class="werte" id="kennzahlen"><div><span>Diese Woche</span><b>${esc(stdText(kontoVon(p, mo, so).summe.ist))} Std.</b></div>
+          <div><span>Stundenkonto</span><b class="${diffKlasse(saldo)}">${diffText(saldo)} Std.</b></div>
+          <div><span>Resturlaub</span><b>${zahlTage(urlaubsKonto(k, jahr).rest)}</b></div></div>`; })()}
+      ${S.kannSchreiben ? `<section class="schnell" aria-label="Eintragen">
+        <label class="knopf" for="datei-wahl">${symbol("hoch")}Auftragszettel hochladen</label>
         <input type="file" id="datei-wahl" accept="application/pdf,.pdf" multiple data-techniker="${esc(k)}">
-        <div class="fortschritt" aria-hidden="true"><i id="upload-balken"></i></div>
-        <div class="leise klein" id="upload-status"></div>
-        <div class="beleg-upload">
-          <h3>Belege: Hotel, Parken, Material</h3>
-          <p class="leise">Foto oder PDF. ${S.sample ? "Die App liest Betrag, Datum und Nächte aus und schlägt die Buchung vor. Material nur mit handschriftlicher Auftragsnummer." : "Die Kosten trägst du danach beim Einsatz ein."}</p>
-          <label class="knopf zweit" for="beleg-wahl">Beleg hochladen</label>
-          <input type="file" id="beleg-wahl" class="beleg-datei" accept="image/*,application/pdf" multiple data-techniker="${esc(k)}">
+        <div class="schnell-reihe">
+          <label class="schnell-knopf" for="beleg-wahl">${symbol("foto")}Beleg</label>
+          <button type="button" class="schnell-knopf" data-aktion="klappe" data-key="zeit-neu" aria-expanded="${S.offeneDetails.has("zeit-neu")}">${symbol("uhr")}Arbeitszeit</button>
+          ${admin ? `<button type="button" class="schnell-knopf" data-aktion="klappe" data-key="neu-einsatz" aria-expanded="${S.offeneDetails.has("neu-einsatz")}">${symbol("plus")}Einsatz</button>`
+            : `<button type="button" class="schnell-knopf" data-aktion="urlaub-neu">${symbol("sonne")}Urlaub</button>`}
         </div>
+        <input type="file" id="beleg-wahl" class="beleg-datei" accept="image/*,application/pdf" multiple data-techniker="${esc(k)}">
+        <div class="leise klein" id="upload-status"></div>
+        <div class="fortschritt" aria-hidden="true"><i id="upload-balken"></i></div>
       </section>
-      ${belegeOhneEinsatz(k, alle)}
-      ${admin ? `<section class="karte">
-        <details data-key="neu-einsatz"><summary>Einsatz ohne Auftragszettel (z. B. Arbeit bei IBS)</summary>
+      ${admin && S.offeneDetails.has("neu-einsatz") ? `<section class="karte" id="neuer-einsatz"><h2>Einsatz ohne Auftragszettel</h2>
           <form data-form="einsatz" class="felder" data-techniker="${esc(k)}">
             <label>Datum<input name="datum" value="${esc(heuteText())}" placeholder="TT.MM.JJJJ" required id="ne-datum"></label>
             <label>Bezeichnung<input name="bezeichnung" value="IBS" required id="ne-bez"></label>
@@ -2807,21 +2792,18 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
             <label>Arbeitszeit<input name="arbeit" placeholder="07:45-09:00" id="ne-ar"></label>
             <label>Rückfahrt<input name="abfahrt" placeholder="09:00-09:30" id="ne-ab"></label>
             <label>km<input name="km" inputmode="numeric" id="ne-km"></label>
-            <button class="knopf zweit">Hinzufügen</button>
-          </form>
-          <p class="leise klein">Ohne Auftrags-Nr. steht er auf der Rechnung z. B. als „IBS, 31.03.26, 7:45-9:00 Uhr“ mit der Position Arbeitslohn.</p>
-        </details>
-      </section>` : ""}` : ""}
+            <button class="knopf">Hinzufügen</button>
+          </form></section>` : ""}` : ""}
       ${abschnittZeiten(k)}
+      ${S.kannSchreiben ? belegeOhneEinsatz(k, alle) : ""}
       ${wochen || `<section class="karte leer"><div class="symbol" aria-hidden="true"></div><h2>Noch keine Einsätze</h2>
         <p class="leise">Lade die ersten Auftragszettel hoch – die Einsätze erscheinen hier nach Kalenderwochen sortiert.</p></section>`}
-      <section class="karte">
-        <details data-key="zettel-liste"><summary>Auftragszettel (${zettelVon(k).length})</summary>
-          <div class="liste">${zettel || `<p class="leise">Noch keine Zettel.</p>`}</div></details>
-      </section>
-      ${S.kannSchreiben && admin ? `<section class="karte">
+      <section class="karte zeilen">
+        <details data-key="zettel-liste"><summary>Alle Auftragszettel (${zettelVon(k).length})</summary>
+          <div class="innen"><div class="liste">${zettel || `<p class="leise">Noch keine Zettel.</p>`}</div></div></details>
+      ${S.kannSchreiben && admin ? `
         <details data-key="techniker-daten"><summary>Name, Stundensatz und Tagessoll</summary>
-          <form data-form="techniker-daten" class="felder" data-techniker="${esc(k)}">
+          <form data-form="techniker-daten" class="felder innen" data-techniker="${esc(k)}">
             <label>Name (wie auf dem Auftragszettel)<input name="name" value="${esc(t.name)}" required id="td-name"></label>
             <label>Auf der Rechnung<input name="kurzname" value="${esc(t.kurzname || "")}" placeholder="${esc(K.kurznameVon(t.name))}" id="td-kurz"></label>
             <label class="ganz">Weitere Schreibweisen auf Zetteln (mit Komma trennen)<input name="aliase" value="${esc((t.aliase || []).join(", "))}" placeholder="z. B. Samed Makbay" id="td-aliase"></label>
@@ -2832,20 +2814,20 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
             <button class="knopf zweit">Speichern</button>
           </form></details>
         <details data-key="konten"><summary>Stundenkonto und Urlaubskonto</summary>
-          ${(() => { const konto = S.konten[k] || {}, jahr = utcHeute().getUTCFullYear(); const zt = (x) => String(x ?? "").replace(".", ",");
+          <div class="innen">${(() => { const konto = S.konten[k] || {}, jahr = utcHeute().getUTCFullYear(); const zt = (x) => String(x ?? "").replace(".", ",");
             const jahre = [jahr, jahr + 1];
             return `<form data-form="konto" class="felder" data-techniker="${esc(k)}">
             <label>Urlaubstage im Jahr<input name="urlaub_tage" inputmode="decimal" value="${esc(zt(Number.isFinite(konto.urlaub_tage) ? konto.urlaub_tage : URLAUB_STANDARD))}" id="ko-urlaub"></label>
             ${jahre.map((j) => `<label>Übertrag ${j} in Tagen (z. B. 3 oder -5)<input name="uebertrag_${j}" value="${esc(zt((konto.uebertrag || {})[j]))}" placeholder="0" id="ko-ue-${j}"></label>`).join("")}
             <label>Stunden beim Start der App (z. B. 12,5 oder -4)<input name="start" value="${esc(zt(konto.start))}" placeholder="0" id="ko-start"></label>
             <button class="knopf zweit">Speichern</button></form>
-          <h3 style="margin-top:18px">Auszahlung, Freizeit, Korrektur</h3>
+          <h3>Auszahlung, Freizeit, Korrektur</h3>
           <div class="liste">${(konto.buchungen || []).map((x) => `<div class="liste-zeile"><div class="text"><b>${diffText(Number(x.stunden) || 0)} Std.</b><div class="leise klein">${esc(x.datum)}${x.text ? ` · ${esc(x.text)}` : ""}</div></div>${loeschKnopf("buchung-loeschen", `${k}|${x.id}`, "Löschen")}</div>`).join("")}</div>
           <form data-form="buchung" class="felder" data-techniker="${esc(k)}">
             <label>Stunden (-10 = ausgezahlt oder abgebaut)<input name="stunden" required id="bu-std" placeholder="-10"></label>
             <label>Grund<input name="text" maxlength="100" id="bu-text" placeholder="z. B. Auszahlung Dezember"></label>
-            <button class="knopf zweit">Buchen</button></form>`; })()}</details>
-      </section>` : ""}
+            <button class="knopf zweit">Buchen</button></form>`; })()}</div></details>` : ""}
+      </section>
       <datalist id="kostenarten">${KOSTENARTEN.map((x) => `<option value="${esc(x)}"></option>`).join("")}</datalist>`;
   }
 
@@ -2853,13 +2835,10 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const alle = Object.values(S.rechnungen).sort((a, b) => (a.nummer < b.nummer ? 1 : -1));
     const offeneWochen = Object.keys(S.techniker).reduce((n, k) => n + offeneWochenVon(k).length, 0);
     const f = S.filter;
-    const bezahlt = alle.filter((r) => r.bezahlt);
     const { offen, ueber, betrag, ueberBetrag } = offenSumme(alle);
     const liste = alle.filter((r) => (!f.techniker || (f.techniker === "_frei" ? istFrei(r) : r.techniker === f.techniker)) &&
       (f.status === "alle" || (f.status === "offen" ? !r.bezahlt : zahlungsstatus(r) === f.status)));
     const anzahl = (n) => `${n} Rechnung${n === 1 ? "" : "en"}`;
-    const kachel = (status, titel, n, summe, klasse = "") => `<button class="kachel ${klasse}" data-aktion="filter" data-status="${status}" aria-pressed="${f.status === status}">
-      <span>${titel}</span><b>${esc(K.euro(summe))}</b><small>${anzahl(n)}</small></button>`;
     const filterKnopf = (status, text) => `<button data-aktion="filter" data-status="${status}" aria-pressed="${f.status === status}">${text}</button>`;
     const techniker = Object.keys(S.techniker).sort((a, b) => S.techniker[a].name.localeCompare(S.techniker[b].name, "de"));
     const zeilen = liste.map((r) => {
@@ -2873,46 +2852,43 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           ? `<input type="date" value="${esc(r.bezahlt_am || "")}" data-bezahlt-datum="${esc(r.nummer)}" id="bd-${esc(r.nummer)}" aria-label="Zahlungsdatum ${esc(r.nummer)}">`
           : esc(isoZuText(r.bezahlt_am))}</span>`
         : `<span class="${st === "ueberfaellig" ? "fehlt" : "leise"} klein">fällig am ${esc(K.datumText(faelligAm(r)))}</span>`;
-      return `<div class="rechnung">
-        <div class="text"><div><b>${esc(r.nummer)}</b> · ${esc(rechnungWer(r))}${istFrei(r) ? "" : ` <span class="leise klein">(IBS)</span>`}</div>
-          <div class="leise klein">${esc([rechnungWas(r), istFrei(r) && r.betreff ? r.leistungszeitraum : istFrei(r) ? "" : r.leistungszeitraum, `vom ${r.datum}`].filter(Boolean).join(" · "))}${r.version > 1 ? ` · Version ${esc(r.version)}` : ""}</div>
+      const wochentext = istFrei(r) ? r.betreff || "" : `KW ${String(r.woche || "").slice(-2)}`;
+      return `<details class="rechnung" data-key="re:${esc(r.nummer)}"><summary>
+          <span class="mitte"><b>${esc(rechnungWer(r))}</b><span>${esc([r.nummer, wochentext].filter(Boolean).join(" · "))}</span>
+            ${r.bezahlt ? "" : `<span class="${st === "ueberfaellig" ? "fehlt" : ""}">fällig ${esc(K.datumText(faelligAm(r)).slice(0, 6))}</span>`}
+            ${veraltet && !r.bearbeitet ? `<span class="fehlt">Zettel geändert – beim Techniker neu erstellen</span>` : ""}</span>
+          <span class="rechts"><b>${esc(K.euro(r.brutto))}</b>
+            <button class="status-knopf ${st}" data-aktion="bezahlt-umschalten" data-nummer="${esc(r.nummer)}" aria-pressed="${Boolean(r.bezahlt)}"
+              ${S.kannSchreiben && !busy ? "" : "disabled"} title="${r.bezahlt ? "Als offen markieren" : "Als bezahlt markieren"}">${STATUS_TEXT[st]}</button></span></summary>
+        <div class="innen">
+          <div class="leise klein">${esc([rechnungWas(r), istFrei(r) && r.betreff ? r.leistungszeitraum : istFrei(r) ? "" : r.leistungszeitraum, `vom ${r.datum}`].filter(Boolean).join(" · "))}${r.version > 1 ? ` · Version ${esc(r.version)}` : ""}${r.bearbeitet ? " · von Hand bearbeitet" : ""}</div>
           ${statusZeile}
-          ${r.bearbeitet ? `<span class="chip" style="justify-self:start">von Hand bearbeitet</span>`
-            : veraltet ? `<span class="chip warn" style="justify-self:start">Zettel geändert – beim Techniker neu erstellen</span>` : ""}</div>
-        <div class="betrag">${esc(K.euro(r.brutto))}</div>
-        <div class="aktionen">
-          <button class="status-knopf ${st}" data-aktion="bezahlt-umschalten" data-nummer="${esc(r.nummer)}" aria-pressed="${Boolean(r.bezahlt)}"
-            ${S.kannSchreiben && !busy ? "" : "disabled"} title="${r.bezahlt ? "Als offen markieren" : "Als bezahlt markieren"}">${STATUS_TEXT[st]}</button>
+          <div class="aktionen">
           <button class="knopf zweit" data-aktion="vorschau" data-nummer="${esc(r.nummer)}">Ansehen</button>
+          ${S.downloads ? `<button class="knopf zweit" data-aktion="pdf-speichern" data-nummer="${esc(r.nummer)}">PDF</button>` : ""}
           ${S.kannSchreiben ? `<a class="knopf still" href="#frei-${esc(r.nummer)}">Bearbeiten</a>` : ""}
-          ${S.downloads ? `<button class="knopf still" data-aktion="pdf-speichern" data-nummer="${esc(r.nummer)}">PDF</button>` : ""}
           ${S.kannSchreiben ? loeschKnopf("rechnung-loeschen", r.nummer, "Löschen") : ""}</div>
-      </div>`;
+        </div></details>`;
     }).join("");
     const summe = K.runden(liste.reduce((s, r) => s + r.brutto, 0));
     return `
-      <div class="kopf"><h1>Rechnungen. <span class="grau">Offen, fällig, bezahlt.</span></h1>
-        <div class="aktionen">
-          ${S.kannSchreiben ? `<a class="knopf ${offeneWochen ? "zweit" : ""}" href="#frei">+ Neue Rechnung</a>` : ""}
-          ${offeneWochen && S.kannSchreiben ? `<button class="knopf" data-aktion="alle-abrechnen" ${S.beschaeftigt.has("alle") ? "disabled" : ""}>${offeneWochen} offene Woche${offeneWochen > 1 ? "n" : ""} abrechnen</button>` : ""}
-          ${alle.length && S.downloads ? `<button class="knopf zweit" data-aktion="csv">Liste für Excel</button>` : ""}
-        </div></div>
-      ${alle.length ? `<div class="kacheln">
-        ${kachel("offen", "Offen", offen.length, betrag)}
-        ${kachel("ueberfaellig", "Überfällig", ueber.length, ueberBetrag, ueber.length ? "warn" : "")}
-        ${kachel("bezahlt", "Bezahlt", bezahlt.length, K.runden(bezahlt.reduce((s, r) => s + r.brutto, 0)), "gut")}
-      </div>` : ""}
-      <section class="karte">${alle.length ? `
-        <div class="filter" role="group" aria-label="Filter">
+      <div class="kopf"><h1>Rechnungen</h1>
+        ${S.kannSchreiben ? `<a class="knopf ${offeneWochen ? "zweit" : ""}" href="#frei">+ Neu</a>` : ""}</div>
+      ${alle.length ? `<div class="werte"><div><span>Offen (${offen.length})</span><b>${esc(K.euro(betrag))}</b></div>
+        <div class="${ueber.length ? "fehlt" : ""}"><span>Überfällig (${ueber.length})</span><b>${esc(K.euro(ueberBetrag))}</b></div></div>` : ""}
+      ${offeneWochen && S.kannSchreiben ? `<button class="knopf breit" data-aktion="alle-abrechnen" ${S.beschaeftigt.has("alle") ? "disabled" : ""}>${offeneWochen} Woche${offeneWochen > 1 ? "n" : ""} abrechnen</button>` : ""}
+      ${alle.length ? `<div class="filter" role="group" aria-label="Filter">
           <div class="segment">${filterKnopf("alle", "Alle")}${filterKnopf("offen", "Offen")}${filterKnopf("ueberfaellig", "Überfällig")}${filterKnopf("bezahlt", "Bezahlt")}</div>
           ${techniker.length > 1 || alle.some(istFrei) ? `<select data-filter-techniker id="filter-techniker" aria-label="Techniker oder Kunde">
-            <option value="">Alle Rechnungen</option>${techniker.map((k) => `<option value="${esc(k)}" ${f.techniker === k ? "selected" : ""}>IBS · ${esc(S.techniker[k].name)}</option>`).join("")}
+            <option value="">Alle Techniker</option>${techniker.map((k) => `<option value="${esc(k)}" ${f.techniker === k ? "selected" : ""}>IBS · ${esc(S.techniker[k].name)}</option>`).join("")}
             <option value="_frei" ${f.techniker === "_frei" ? "selected" : ""}>Andere Kunden</option></select>` : ""}
         </div>
-        <div class="liste">${zeilen || `<p class="leise">Keine Rechnungen für diesen Filter.</p>`}</div>
-        <div class="leise klein">${anzahl(liste.length)} · zusammen ${esc(K.euro(summe))} brutto · Zahlungsziel ${esc(String(einst().zahlungsziel_tage))} Tage</div>`
-        : `<div class="leer"><div class="symbol" aria-hidden="true"></div><h2>Noch keine Rechnungen</h2>
-          <p class="leise">IBS-Rechnungen entstehen beim Techniker je Kalenderwoche – oder hier gesammelt über „offene Wochen abrechnen“. Rechnungen an andere Kunden schreibst du über „+ Neue Rechnung“.</p></div>`}</section>`;
+        <section class="karte zeilen">${zeilen || `<p class="leise" style="padding:16px">Keine Rechnungen für diesen Filter.</p>`}</section>
+        <p class="leise klein">${anzahl(liste.length)} · zusammen ${esc(K.euro(summe))} brutto</p>
+        <section class="karte zeilen"><a class="zeile" href="#ordner">Ordner mit Zetteln und Belegen</a>
+          ${S.downloads ? `<button class="zeile knopf-zeile" data-aktion="csv">Liste für Excel</button>` : ""}</section>`
+        : `<section class="karte leer"><div class="symbol" aria-hidden="true"></div><h2>Noch keine Rechnungen</h2>
+          <p class="leise">IBS-Rechnungen entstehen aus den Auftragszetteln. Rechnungen an andere Kunden schreibst du über „+ Neu“.</p></section>`}`;
   }
 
   // ---------- Freie Rechnung an andere Kunden ----------
@@ -3074,7 +3050,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     S.freiVorlagen = vorlagen.map(([, v]) => v);
     return `
       <a class="zurueck" href="#rechnungen">← Rechnungen</a>
-      <div class="kopf"><h1>${e.nummer ? `Rechnung ${esc(e.nummer)}. <span class="grau">Bearbeiten.</span>` : `Neue Rechnung. <span class="grau">Für Kunden außer IBS.</span>`}</h1></div>
+      <div class="kopf"><h1>${e.nummer ? `Rechnung ${esc(e.nummer)}` : "Neue Rechnung"}</h1></div>
       <p class="leise">${e.ibs ? `IBS-Rechnung${S.rechnungen[e.nummer] ? ` für ${esc(S.rechnungen[e.nummer].techniker_name || "")}, ${esc(wocheText(S.rechnungen[e.nummer].woche || ""))}` : ""}. Deine Änderungen gelten nur für diese Rechnung – die Auftragszettel bleiben, wie sie sind.`
         : "Mit eigener Anschrift und eigenen Positionen. Nummer, Layout und Bankdaten wie bei allen Rechnungen."}</p>
       <section class="karte">
@@ -3154,9 +3130,9 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const busy = S.beschaeftigt.has("export");
     const zuletzt = S.exportStand && S.exportStand.zuletzt;
     return `
-      <div class="kopf"><h1>Ordner. <span class="grau">Rechnung, Zettel und Belege.</span></h1></div>
+      <a class="zurueck" href="#rechnungen">‹ Rechnungen</a>
+      <h1>Ordner</h1>
       <section class="karte">
-        <h2>Export</h2>
         <p>${zuletzt ? `Zuletzt exportiert am ${esc(datumZeit(zuletzt))}.` : "Noch nichts exportiert."}
           ${neu.length ? `<b>${neu.length} Ordner ${neu.length > 1 ? "sind" : "ist"} neu oder geändert.</b>` : alle.length ? "Alle Ordner sind exportiert." : ""}</p>
         <div class="aktionen">
@@ -3164,25 +3140,24 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
             <button class="knopf zweit" data-aktion="export-alle" ${!alle.length || busy ? "disabled" : ""}>Alle als ZIP</button>`
             : `<span class="leise">Speichern ist in dieser Ansicht nicht möglich.</span>`}
         </div>
-        <p class="leise klein">Jede Rechnung hat einen eigenen Ordner mit Rechnungs-PDF, Auftragszetteln und Belegen (Hotel, Parken). Am besten jede Woche nach dem Abrechnen „Neue als ZIP“ tippen und die Datei z. B. in iCloud Drive sichern.</p>
+        <p class="leise klein">Je Rechnung ein Ordner mit PDF, Zetteln und Belegen.</p>
       </section>
-      ${infos.length ? infos.map(({ r, inhalt }) => ordnerKarte(r, inhalt, stand[r.nummer] === inhalt.signatur)).join("")
+      ${infos.length ? `<section class="karte zeilen">${infos.map(({ r, inhalt }) => ordnerKarte(r, inhalt, stand[r.nummer] === inhalt.signatur)).join("")}</section>`
         : `<section class="karte leer"><div class="symbol" aria-hidden="true"></div><h2>Noch keine Ordner</h2><p class="leise">Sobald eine Rechnung erstellt ist, erscheint hier ihr Ordner.</p></section>`}`;
   }
 
   function ordnerKarte(r, inhalt, exportiert) {
     const anzahl = 1 + inhalt.zettel.length + inhalt.belege.length;
-    return `<section class="karte ordner">
-      <details data-key="o:${esc(r.nummer)}"><summary><span class="ordner-symbol" aria-hidden="true"></span>
+    return `<details class="ordner" data-key="o:${esc(r.nummer)}"><summary><span class="ordner-symbol" aria-hidden="true"></span>
         <span class="ordner-titel"><b>${esc(ordnerName(r))}</b><span class="leise klein">${anzahl} Datei${anzahl > 1 ? "en" : ""} · ${esc(K.euro(r.brutto))}</span></span>
         ${exportiert ? `<span class="chip gut">exportiert</span>` : `<span class="chip">neu</span>`}</summary>
-        <ul class="dateiliste">
+        <div class="innen"><ul class="dateiliste">
           <li><button class="knopf-link" data-aktion="vorschau" data-nummer="${esc(r.nummer)}">Rechnung_${esc(r.nummer)}.pdf</button></li>
           ${inhalt.zettel.map((z) => `<li>${z.asset ? `<a href="${esc(blobUrl(z.asset))}" target="_blank" rel="noopener">Auftragszettel/${esc(z.name)}</a>` : `<span class="leise">Auftragszettel/${esc(z.name)} – Original nicht gespeichert</span>`}</li>`).join("")}
           ${inhalt.belege.map((x) => `<li><button class="knopf-link" data-aktion="beleg-ansehen" data-id="${esc(x.id)}">Belege/${esc(x.name)}</button></li>`).join("")}
         </ul>
-        ${S.downloads ? `<button class="knopf still" data-aktion="export-ordner" data-nummer="${esc(r.nummer)}">Ordner als ZIP</button>` : ""}
-      </details></section>`;
+        ${S.downloads ? `<button class="knopf still" data-aktion="export-ordner" data-nummer="${esc(r.nummer)}">Ordner als ZIP</button>` : ""}</div>
+      </details>`;
   }
 
   async function dateiBlob(x) {
@@ -3262,14 +3237,14 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           ${ks.map((k) => `<option value="${esc(k)}" ${wert === k ? "selected" : ""}>Techniker: ${esc(S.techniker[k].name)}</option>`).join("")}
         </select></div>`;
     }).join("");
-    return `<section class="karte"><h2>Zugänge</h2>
+    return `<details data-key="einst-zugaenge"><summary>Zugänge</summary><div class="innen">
       <p class="leise">Jeder meldet sich mit seinem eigenen claude.ai-Konto an. Einladen: in claude.ai oben auf <b>Teilen</b>, die Person per E-Mail einladen und ihr das Recht zum <b>Bearbeiten</b> geben. Sobald sie die App öffnet, erscheint sie hier – dann auswählen, wer sie ist.</p>
       <div class="liste">
         <div class="liste-zeile"><div class="text"><b>${esc(S.ich.name || "Du")}</b><div class="leise klein">${S.ich.owner ? "Inhaber – Admin, sieht alles" : "Admin – sieht alles"}</div></div></div>
         ${zeilen || `<p class="leise">Es hat sich noch niemand angemeldet.</p>`}
       </div>
       ${S.ich.owner ? "" : `<p class="leise klein">Admins kann nur der Inhaber ernennen.</p>`}
-    </section>`;
+    </div></details>`;
   }
 
   /** Eigenständige Version: Zugänge mit Benutzername und Passwort, angelegt von Admins */
@@ -3298,8 +3273,8 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
         ${gesperrt ? "" : `<div class="aktionen"><button type="button" class="knopf still" data-aktion="zugang-passwort" data-id="${esc(u.id)}">Neues Passwort</button>
           ${loeschKnopf("zugang-loeschen", u.id, "Löschen")}</div>`}</div>`;
     }).join("");
-    return `<section class="karte"><h2>Zugänge</h2>
-      <p class="leise">Jeder meldet sich mit Benutzername und Passwort an. Lege hier einen Zugang an – die App erzeugt ein Passwort, das du weitergibst. Ändern kann es jeder selbst über das Kürzel oben rechts.</p>
+    return `<details data-key="einst-zugaenge"><summary>Zugänge</summary><div class="innen">
+      
       <div class="liste">
         <div class="liste-zeile"><div class="text"><b>${esc(S.ich.name || "Du")}</b><div class="leise klein">${ich ? `Benutzername <b>${esc(ich.benutzer)}</b> · ` : ""}${S.ich.owner ? "Inhaber – Admin, sieht alles" : "Admin – sieht alles"}</div></div></div>
         ${S.zugangsListe ? zeilen || `<p class="leise">Noch keine weiteren Zugänge.</p>` : `<p class="leise">Zugänge werden geladen …</p>`}
@@ -3317,7 +3292,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           <button class="knopf">Anlegen</button>
         </form></details>` : ""}
       ${S.ich.owner ? "" : `<p class="leise klein">Admins kann nur der Inhaber ernennen.</p>`}
-    </section>`;
+    </div></details>`;
   }
   function zugangsdatenZeigen(name, benutzer, passwort) {
     const text = `Best Home App: ${location.origin}${location.pathname}\nBenutzername: ${benutzer}\nPasswort: ${passwort}`;
@@ -3443,7 +3418,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
 
   /** Techniker: Arbeitszeit eintragen und die letzten Einträge mit ihrem Stand */
   function abschnittZeiten(k) {
-    if (!S.kannSchreiben) return "";
+    if (!S.kannSchreiben || !S.offeneDetails.has("zeit-neu")) return "";
     const admin = istAdmin();
     const eigene = zeitenVon(k).filter((z) => datumOderNull(z.datum)).sort((a, b) => K.parseDatum(b.datum) - K.parseDatum(a.datum));
     const zettelTage = zettelTageVon(k);
@@ -3463,12 +3438,10 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
         <label>Ende<input type="time" name="bis" required id="zeit-bis"></label>
         <label>Pause (freiwillig)<select name="pause" id="zeit-pause">${[0, 15, 30, 45, 60, 75, 90, 120].map((m) => `<option value="${m}" ${m === 0 ? "selected" : ""}>${m ? `${m} Minuten` : "keine"}</option>`).join("")}</select></label>
         <label class="ganz">Notiz (freiwillig)<input name="notiz" maxlength="200" id="zeit-notiz" placeholder="z. B. Lager, Schulung"></label>
-        <button class="knopf">${admin ? "Eintragen" : "Eintragen und zur Freigabe schicken"}</button></form>`;
+        <button class="knopf">${admin ? "Eintragen" : "Eintragen"}</button></form>`;
     const liste = eigene.length ? `<div class="liste">${eigene.slice(0, 7).map(zeile).join("")}</div>` : "";
-    return admin ? `<section class="karte"><details data-key="zeit-neu"><summary>Arbeitszeit ohne Zettel</summary>
-        <p class="leise klein">Zählt nur fürs Stundenkonto, nie auf der Rechnung. Gibt es für den Tag einen Zettel, zählt der Zettel.</p>${formular}${liste}</details></section>`
-      : `<section class="karte" id="eigene-zeit"><h2>Arbeitszeit eintragen</h2>
-        <p class="leise">Nur für Tage ohne Auftragszettel. Gibt es einen Zettel, zählt immer der Zettel.</p>${formular}${liste}</section>`;
+    return `<section class="karte" id="eigene-zeit"><h2>Arbeitszeit eintragen</h2>
+        <p class="leise klein">Nur für Tage ohne Auftragszettel. Gibt es einen Zettel, zählt der Zettel.</p>${formular}${liste}</section>`;
   }
 
   /** Admin: offene Zeiten und Urlaubsanträge */
@@ -3479,7 +3452,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const zeiten = Object.entries(S.zeiten).filter(([, z]) => z && z.status === "offen").sort(([, a], [, b]) => nachDat(a.datum, b.datum));
     const urlaub = Object.entries(S.abwesenheiten).filter(([, x]) => x && x.status === "beantragt").sort(([, a], [, b]) => nachDat(a.von, b.von));
     if (!zeiten.length && !urlaub.length) return "";
-    const knoepfe = (art, id) => `<div class="aktionen"><button class="knopf zweit" data-aktion="freigabe" data-art="${art}" data-id="${esc(id)}" data-wert="ja">${art === "urlaub" ? "Genehmigen" : "Freigeben"}</button>
+    const knoepfe = (art, id) => `<div class="aktionen"><button class="knopf" data-aktion="freigabe" data-art="${art}" data-id="${esc(id)}" data-wert="ja">${art === "urlaub" ? "Genehmigen" : "Freigeben"}</button>
       <button class="knopf still" data-aktion="freigabe" data-art="${art}" data-id="${esc(id)}" data-wert="nein">Ablehnen</button></div>`;
     return `<section class="karte" id="freigaben"><h2>Bitte freigeben (${zeiten.length + urlaub.length})</h2><div class="liste">
       ${urlaub.map(([id, x]) => { const v = datumOderNull(x.von), u = v ? urlaubsKonto(x.techniker, v.getUTCFullYear()) : null;
@@ -3494,7 +3467,7 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} ${Number(z.pause) ? ` · Pause ${Number(z.pause)} Min.` : ""}${t ? ` · ${esc(stdText(t.stunden))} Std.` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
           ${zettel ? `<div class="leise klein" style="color:var(--warn)">Für diesen Tag gibt es einen Zettel – es zählt der Zettel (${esc(stdText(zettel.stunden))} Std.).</div>` : ""}
           ${t && t.hinweise.length ? `<div class="leise klein" style="color:var(--warn)">${esc(t.hinweise.join(" "))}</div>` : ""}</div>${knoepfe("zeit", id)}</div>`; }).join("")}
-      </div>${zeiten.length > 1 ? `<button class="knopf" data-aktion="freigabe-alle">Alle ${zeiten.length} Zeiten freigeben</button>` : ""}</section>`;
+      </div>${zeiten.length > 1 ? `<button class="knopf zweit" data-aktion="freigabe-alle">Alle ${zeiten.length} Zeiten freigeben</button>` : ""}</section>`;
   }
   const stdText = (x) => K.zahl(x).replace(/,00$/, "").replace(/(,\d)0$/, "$1"); // 8 / 7,5 / 0,25
   /** +1,5 / −8 / ±0 */
@@ -3523,10 +3496,11 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
 
   /** {k: {tage: arbeitstage(), abwesend: {datum: art}, soll: Tagessoll, ab: Beginn der Erfassung}} */
   function kalenderProK() {
-    return Object.fromEntries(kalenderMitarbeiter().map((k) => {
-      const tage = arbeitstageVon(k), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
-      return [k, { tage, abwesend, soll: sollVon(k), sollAm: sollAmVon(k), ab: sollAbVon(k, tage) }];
-    }));
+    return Object.fromEntries(kalenderMitarbeiter().map((k) => [k, personDaten(k)]));
+  }
+  function personDaten(k) {
+    const tage = arbeitstageVon(k), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
+    return { tage, abwesend, soll: sollVon(k), sollAm: sollAmVon(k), ab: sollAbVon(k, tage) };
   }
 
   /** {datum: {k: arbeitstag}} für alle (bzw. den gewählten) Mitarbeiter */
@@ -3598,24 +3572,22 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
 
     // Monatsübersicht je Mitarbeiter
     const laufend = erster <= heuteD && heuteD <= letzter;
-    const ftMonat = Object.entries(K.feiertage(jahr)).filter(([dt]) => K.parseDatum(dt).getUTCMonth() === erster.getUTCMonth());
     const uebersicht = ks.map((k) => {
       const s = monatKonto[k].summe;
       const ab = proK[k].ab;
       const abText = ab <= erster ? "" : ab === NIE ? "Soll zählt ab dem ersten Einsatz" : `Soll zählt ab ${K.datumText(ab)}`;
       const u = urlaubsKonto(k, jahr), saldo = stundenSaldo(k, proK[k]);
-      return `<div class="mo-person" data-k="${esc(k)}">
-        <div class="mo-kopf"><span class="wer">${punkt(k)}<b>${esc(name(k))}</b></span><span class="${diffKlasse(s.diff)} gross">${diffText(s.diff)} Std.</span></div>
-        <div class="mo-zahlen">
+      const inhalt = `<div class="mo-zahlen">
           <div><span>Gearbeitet</span><b>${stdText(s.ist)} Std.</b></div>
           <div><span>Soll${laufend ? " bis heute" : ""}</span><b>${stdText(s.soll)} Std.</b></div>
           <div><span>Differenz</span><b class="${diffKlasse(s.diff)}">${diffText(s.diff)} Std.</b></div>
         </div>
-        <div class="leise klein">${[`${tageText(s.arbeitstage)} gearbeitet`, s.urlaub ? `Urlaub ${tageText(s.urlaub)}` : "", s.krank ? `krank ${tageText(s.krank)}` : "",
-          s.feiertage ? `${s.feiertage} Feiertag${s.feiertage > 1 ? "e" : ""}` : "", abText, `Soll im ganzen Monat ${stdText(s.sollGesamt)} Std. (${stdText(proK[k].soll)} Std. je Werktag)`].filter(Boolean).join(" · ")}</div>
         <div class="mo-konten"><div><span>Stundenkonto gesamt</span><b class="${diffKlasse(saldo)}">${diffText(saldo)} Std.</b></div>
           <div><span>Resturlaub ${jahr}</span><b>${zahlTage(u.rest)}</b><small class="leise">${zahlTage(u.anspruch)}${u.uebertrag ? ` ${u.uebertrag > 0 ? "+" : "−"} ${String(Math.abs(u.uebertrag)).replace(".", ",")} Übertrag` : ""}, ${String(u.genommen).replace(".", ",")} eingetragen${u.beantragt ? `, ${String(u.beantragt).replace(".", ",")} beantragt` : ""}</small></div></div>
-      </div>`;
+        <div class="leise klein">${[`${tageText(s.arbeitstage)} gearbeitet`, s.urlaub ? `Urlaub ${tageText(s.urlaub)}` : "", s.krank ? `krank ${tageText(s.krank)}` : "",
+          s.feiertage ? `${s.feiertage} Feiertag${s.feiertage > 1 ? "e" : ""}` : "", abText, `Soll im ganzen Monat ${stdText(s.sollGesamt)} Std.`].filter(Boolean).join(" · ")}</div>`;
+      return mehrere ? `<details data-key="mo:${esc(k)}"><summary>${punkt(k)}<span class="mitte"><b>${esc(name(k))}</b><span>${stdText(s.ist)} von ${stdText(s.soll)} Std.</span></span><span class="${diffKlasse(s.diff)}">${diffText(s.diff)} Std.</span></summary><div class="innen">${inhalt}</div></details>`
+        : `<div class="mo-person" data-k="${esc(k)}">${inhalt}</div>`;
     }).join("");
 
     // Urlaub und Krankheit
@@ -3680,53 +3652,54 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
       }).join("");
       const fehltHtml = fehlt.length ? `<div class="kal-zeile fehlt"><span class="leise">Kein Einsatz eingetragen${mehrere ? ":" : ""}</span>${fehlt.map((k) =>
         `${mehrere ? `<span class="wer">${punkt(k)}${esc(name(k))} ` : "<span>"}<b class="diff minus">${diffText(-wocheTag[k][dt].soll)} Std.</b></span>`).join("")}</div>` : "";
+      if (!inhalt && !fehltHtml) return `<div class="kal-tag ruhig" id="tag-${dt.split(".").reverse().join("-")}"><div class="kal-tag-kopf"><h3>${WOCHENTAG[d.getUTCDay()]} ${esc(dt.slice(0, 6))}</h3><span class="leise klein">${ft ? `<span class="chip feiertag">${esc(ft.name)}</span>` : dt === heuteText ? "heute" : "–"}</span></div></div>`;
       return `<div class="kal-tag" id="tag-${dt.split(".").reverse().join("-")}">
-        <div class="kal-tag-kopf"><h3>${WT_LANG[d.getUTCDay()]}, ${esc(dt)}</h3><span class="chips">${ft ? `<span class="chip feiertag">Feiertag · ${esc(ft.name)}</span>` : ""}${dt === heuteText ? `<span class="chip">heute</span>` : ""}</span></div>
-        ${inhalt + fehltHtml || `<span class="leise klein">kein Einsatz</span>`}</div>`;
+        <div class="kal-tag-kopf"><h3>${WOCHENTAG[d.getUTCDay()]} ${esc(dt.slice(0, 6))}</h3><span class="chips">${ft ? `<span class="chip feiertag">Feiertag · ${esc(ft.name)}</span>` : ""}${dt === heuteText ? `<span class="chip">heute</span>` : ""}</span></div>
+        ${inhalt + fehltHtml}</div>`;
     }).join("");
     const wocheLaeuft = mo <= heuteD && heuteD <= so;
     const wochenSumme = ks.map((k) => [k, wocheKonto[k].summe]).filter(([, w]) => w.ist > 0 || w.soll > 0 || w.urlaub || w.krank);
 
     const techniker = Object.keys(S.techniker).sort((a, b) => name(a).localeCompare(name(b), "de"));
     return `
-      <div class="kopf"><h1>Kalender. <span class="grau">Arbeitszeit, Urlaub und Feiertage.</span></h1>
-        ${S.downloads ? `<button class="knopf zweit" data-aktion="kal-csv">Monat für Excel</button>` : ""}</div>
+      <div class="kopf"><h1>Kalender</h1>
+        ${techniker.length > 1 && istAdmin() ? `<select data-kal-techniker id="kal-techniker" aria-label="Mitarbeiter">
+            <option value="">Alle Mitarbeiter</option>${techniker.map((k) => `<option value="${esc(k)}" ${kal.techniker === k ? "selected" : ""}>${esc(name(k))}</option>`).join("")}</select>` : ""}</div>
       <section class="karte">
         <div class="monat-kopf"><button class="pfeil" data-aktion="kal-monat" data-schritt="-1" aria-label="Voriger Monat">‹</button>
           <h2>${monatsName}</h2>
           <button class="pfeil" data-aktion="kal-monat" data-schritt="1" aria-label="Nächster Monat">›</button></div>
         <div class="monat">${["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((w) => `<div class="wt">${w}</div>`).join("")}${zellen.join("")}</div>
-        <div class="aktionen">
-          <button class="knopf still" data-aktion="kal-heute">Heute</button>
-          ${techniker.length > 1 && istAdmin() ? `<select data-kal-techniker id="kal-techniker" aria-label="Mitarbeiter" style="width:auto">
-            <option value="">Alle Mitarbeiter</option>${techniker.map((k) => `<option value="${esc(k)}" ${kal.techniker === k ? "selected" : ""}>${esc(name(k))}</option>`).join("")}</select>` : ""}
-          ${ks.length ? `<span class="legende">${ks.map((k) => `<span>${punkt(k, ";width:9px;height:9px;margin-right:4px")}${esc(name(k))}</span>`).join("")}<span>Zahl = Stunden</span>${einer ? `<span><b class="diff plus">+</b>/<b class="diff minus">−</b> = über/unter Soll</span>` : ""}<span><span class="abw urlaub">U</span> Urlaub</span><span><span class="abw krank">K</span> krank</span><span><b class="ft-legende">rot</b> = Feiertag</span></span>` : ""}
-        </div>
-        ${mehrere ? `<p class="leise klein">Die Differenz zum Soll je Tag siehst du, wenn du oben einen Mitarbeiter auswählst.</p>` : ""}
+        <div class="aktionen" style="justify-content:space-between"><button class="knopf still" data-aktion="kal-heute">Heute</button>
+          ${mehrere ? `<span class="legende">${ks.map((k) => `<span>${punkt(k, ";width:9px;height:9px;margin-right:4px")}${esc(name(k).split(" ")[0])}</span>`).join("")}</span>` : ""}</div>
       </section>
-      ${abschnittFreigaben()}
-      ${ks.length ? `<section class="karte" id="monatsuebersicht">
-        <h2>Stunden im ${esc(monatsName)}</h2>
-        <div class="mo-liste">${uebersicht}</div>
-        <p class="leise klein">${ftMonat.length ? `Feiertage (NRW): ${ftMonat.map(([dt, f]) => `${esc(dt.slice(0, 6))} ${esc(f.name)}`).join(" · ")}` : "Keine Feiertage in diesem Monat."}</p>
-      </section>
-      <section class="karte" id="abwesenheiten">
-        <h2>Urlaub und Krankheit</h2>
-        ${abwZeilen ? `<div class="liste">${abwZeilen}</div>` : `<p class="leise">Im ${esc(monatsName)} ist nichts eingetragen.</p>`}
-        ${formular}
-      </section>` : ""}
       <section class="karte">
         <div class="woche-nav"><button class="pfeil" data-aktion="kal-woche" data-schritt="-1" aria-label="Vorige Woche">‹</button>
           <h2>KW ${esc(kal.woche.slice(-2))} · ${esc(K.datumText(mo).slice(0, 6))}–${esc(K.datumText(so))}</h2>
           <button class="pfeil" data-aktion="kal-woche" data-schritt="1" aria-label="Nächste Woche">›</button></div>
-        <div class="legende"><span><i style="background:var(--fahrt)"></i>Fahrt</span><span><i style="background:var(--akzent)"></i>Arbeitszeit</span><span><i style="background:var(--planung)"></i>Planung (ibs intern)</span></div>
         ${eintraege.length ? `<div class="achse" aria-hidden="true">${achse.join("")}</div>` : ""}
         <div>${tageHtml}</div>
         ${wochenSumme.length ? `<div class="wochen-summe">${wochenSumme.map(([k, w]) =>
           `<div>${punkt(k, ";margin-right:6px")}<b>${esc(name(k))}</b>: ${w.arbeitstage ? `${tageText(w.arbeitstage)} · ` : ""}${esc(stdText(w.ist))} Std. · Soll${wocheLaeuft ? " bis heute" : ""} ${esc(stdText(w.soll))} Std. · <b class="${diffKlasse(w.diff)}">${diffText(w.diff)} Std.</b></div>`).join("")}</div>` : ""}
       </section>
-      <p class="leise klein">Gearbeitet: vom Start der ersten Anfahrt (oder ibs-intern-Zeit) bis zum Ende der letzten Abfahrt des Tages – so wie auf den Auftragszetteln eingetragen.
-        Soll: Montag bis Freitag je Tagessoll (normal 8 Std.) ab dem ersten Einsatz in der App, nicht an Feiertagen in NRW und nicht bei Urlaub oder Krankheit. Die Differenz zählt bis heute.</p>`;
+      ${ks.length ? `<section class="karte ${mehrere ? "zeilen" : ""}" id="monatsuebersicht">
+        <h2 ${mehrere ? 'style="padding:16px 16px 12px"' : ""}>Stunden im ${esc(monatsName)}</h2>
+        ${uebersicht}
+      </section>
+      <section class="karte" id="abwesenheiten" style="scroll-margin-top:70px">
+        <h2>Urlaub und Krankheit</h2>
+        ${abwZeilen ? `<div class="liste">${abwZeilen}</div>` : `<p class="leise">Im ${esc(monatsName)} ist nichts eingetragen.</p>`}
+        ${formular}
+      </section>` : ""}
+      <section class="karte zeilen">
+        ${S.downloads ? `<button class="zeile knopf-zeile" data-aktion="kal-csv">${esc(monatsName)} für Excel</button>` : ""}
+        <details data-key="kal-hilfe"><summary>Zeichen und Berechnung</summary><div class="innen leise">
+          <div class="legende"><span>Zahl = Stunden</span><span><b class="diff plus">+</b>/<b class="diff minus">−</b> über/unter Soll</span><span><span class="abw urlaub">U</span> Urlaub</span><span><span class="abw krank">K</span> krank</span><span><b class="ft-legende">rot</b> Feiertag</span>
+            <span><i style="background:var(--fahrt)"></i>Fahrt</span><span><i style="background:var(--akzent)"></i>Arbeit</span><span><i style="background:var(--planung)"></i>Planung (ibs intern)</span></div>
+          <p>Gearbeitet zählt vom Start der ersten Anfahrt (oder ibs-intern-Zeit) bis zum Ende der letzten Abfahrt des Tages.</p>
+          <p>Soll ist Montag bis Freitag das Tagessoll, ab dem ersten Einsatz in der App – nicht an Feiertagen in NRW, bei Urlaub oder Krankheit. Die Differenz zählt bis heute.</p>
+          ${mehrere ? "<p>Die Differenz je Tag siehst du, wenn du oben einen Mitarbeiter auswählst.</p>" : ""}</div></details>
+      </section>`;
   }
 
   async function kalenderCsv() {
@@ -3766,19 +3739,19 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
     const f = (name, label, attrs = "") => `<label>${esc(label)}<input name="${name}" id="e-${name}" value="${esc(e[name])}" ${attrs}></label>`;
     const zahlFeld = (name, label) => `<label>${esc(label)}<input name="${name}" id="e-${name}" value="${esc(String(e[name]).replace(".", ","))}" inputmode="decimal" required></label>`;
     const dis = S.kannSchreiben ? "" : "disabled";
+    const sichern = `<button class="knopf">Speichern</button>`;
     return `
-      <h1>Einstellungen. <span class="grau">Firma, Sätze und Zugänge.</span></h1>
+      <h1>Einstellungen</h1>
       ${nurLesen()}
-      ${abschnittZugaenge()}
-      ${S.kunden.length ? `<section class="karte"><h2>Gespeicherte Kunden</h2>
-        <p class="leise">Für Rechnungen an andere Kunden. Neue Kunden speicherst du direkt beim Schreiben einer Rechnung.</p>
+      <section class="karte zeilen">${abschnittZugaenge()}
+      ${S.kunden.length ? `<details data-key="einst-kunden"><summary>Gespeicherte Kunden (${S.kunden.length})</summary><div class="innen">
         <div class="liste">${S.kunden.map((k) => `<div class="liste-zeile"><div class="text"><b>${esc(k.name)}</b>
           <div class="leise klein">${esc(String(k.adresse || "").replace(/\n/g, ", "))}</div></div>
-          ${S.kannSchreiben ? loeschKnopf("kunde-loeschen", k.id, "Entfernen") : ""}</div>`).join("")}</div></section>` : ""}
-      <form data-form="einstellungen" class="karte">
-        <fieldset ${dis} style="border:0;padding:0;margin:0;display:grid;gap:18px;min-width:0">
-        <h2>Abrechnung</h2>
-        <div class="felder">
+          ${S.kannSchreiben ? loeschKnopf("kunde-loeschen", k.id, "Entfernen") : ""}</div>`).join("")}</div></div></details>` : ""}</section>
+      <form data-form="einstellungen" class="karte zeilen">
+        <fieldset ${dis} style="border:0;padding:0;margin:0;min-width:0">
+        <details data-key="einst-saetze"><summary>Sätze und Rechnungsnummer</summary>
+        <div class="innen felder">
           ${zahlFeld("stundensatz", "Stundensatz netto (€)")}
           ${zahlFeld("km_satz", "Kilometergeld (€/km)")}
           ${zahlFeld("planung_nacht", "Planungszeit je Hotelnacht (€)")}
@@ -3786,35 +3759,36 @@ ${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0]
           <label>Nächste Rechnungsnummer<input name="naechste_nummer" id="e-naechste" value="${esc(naechsteNummerAnzeige())}" required pattern="\\s*\\d{4}\\s*-\\s*\\d+\\s*"></label>
           ${f("bearbeiter", "Bearbeiter")}
           <label>Zahlungsziel (Tage)<input name="zahlungsziel_tage" id="e-zahlungsziel_tage" value="${esc(e.zahlungsziel_tage)}" inputmode="numeric" required></label>
+          ${sichern}</div></details>
+        <details data-key="einst-text"><summary>Empfänger und Texte</summary>
+        <div class="innen felder">
           <label class="ganz">Rechnungsempfänger<textarea name="empfaenger" id="e-empfaenger" rows="3">${esc(e.empfaenger)}</textarea></label>
           <label class="ganz">Einleitungstext<textarea name="einleitung" id="e-einleitung" rows="3">${esc(e.einleitung)}</textarea></label>
           <div class="ganz">${f("zahlungstext", "Zahlungshinweis")}</div>
-          ${eRechnungMoeglich() ? `<label class="ganz">E-Rechnung (ZUGFeRD)<select name="erechnung" id="e-erechnung"><option value="nein" ${e.erechnung === "ja" ? "" : "selected"}>aus – normale PDF</option><option value="ja" ${e.erechnung === "ja" ? "selected" : ""}>an – PDF mit eingebetteten Rechnungsdaten</option></select></label>
+          ${sichern}</div></details>
+          ${eRechnungMoeglich() ? `<details data-key="einst-erechnung"><summary>E-Rechnung<span class="chip ${e.erechnung === "ja" ? "gut" : "grau"}">${e.erechnung === "ja" ? "an" : "aus"}</span></summary><div class="innen felder">
+          <label class="ganz">E-Rechnung (ZUGFeRD)<select name="erechnung" id="e-erechnung"><option value="nein" ${e.erechnung === "ja" ? "" : "selected"}>aus – normale PDF</option><option value="ja" ${e.erechnung === "ja" ? "selected" : ""}>an – PDF mit eingebetteten Rechnungsdaten</option></select></label>
           <p class="leise klein ganz">Die Rechnung sieht gleich aus, enthält aber zusätzlich die vorgeschriebenen Daten für den Computer. ${(() => { const r = Object.values(S.rechnungen).sort((x, y) => (x.nummer < y.nummer ? 1 : -1))[0]; if (!r) return "Eine Probe gibt es, sobald eine Rechnung da ist.";
-            const { fehler } = K.rechnungXml(r, e); return fehler.length ? `<b>Dafür fehlt noch:</b> ${esc(fehler.join("; "))}.` : `Alle nötigen Angaben sind da. <button type="button" class="knopf-link" data-aktion="erechnung-probe" data-nummer="${esc(r.nummer)}">Probe mit Rechnung ${esc(r.nummer)} speichern</button>`; })()}</p>` : ""}
-        </div>
-        <h2>Firma (Absender)</h2>
-        <div class="felder">
+            const { fehler } = K.rechnungXml(r, e); return fehler.length ? `<b>Dafür fehlt noch:</b> ${esc(fehler.join("; "))}.` : `Alle nötigen Angaben sind da. <button type="button" class="knopf-link" data-aktion="erechnung-probe" data-nummer="${esc(r.nummer)}">Probe mit Rechnung ${esc(r.nummer)} speichern</button>`; })()}</p>${sichern}</div></details>` : ""}
+        <details data-key="einst-firma"><summary>Firma und Bank</summary>
+        <div class="innen felder">
           ${f("firma_name", "Firmenname")}${f("firma_inhaber", "Inhaber")}${f("firma_strasse", "Straße")}${f("firma_plz_ort", "PLZ Ort")}
           ${f("firma_telefon", "Telefon")}${f("firma_fax", "Fax")}${f("firma_email", "E-Mail")}${f("firma_web", "Internet")}
           ${f("firma_ust_id", "USt-IdNr.")}${f("bank_institut", "Bank")}${f("bank_iban", "IBAN")}
-        </div>
-        <div class="aktionen"><button class="knopf">Einstellungen speichern</button></div>
+        ${sichern}</div></details>
         </fieldset>
       </form>
-      <section class="karte">
-        <h2>Logo</h2>
+      <section class="karte zeilen">
+        <details data-key="einst-logo"><summary>Logo</summary><div class="innen">
         ${S.logo && S.logo.daten ? `<img src="${esc(S.logo.daten)}" alt="Logo auf der Rechnung" style="max-height:80px;width:auto;justify-self:start;background:#fff;padding:6px;border-radius:6px;border:1px solid var(--linie)">` : `<p class="leise">Noch kein Logo hinterlegt.</p>`}
         ${S.kannSchreiben ? `<label class="knopf zweit" for="logo-wahl" style="justify-self:start">Logo auswählen (Bild)</label>
-        <input type="file" id="logo-wahl" accept="image/png,image/jpeg" style="position:absolute;width:1px;height:1px;opacity:0">` : ""}
-      </section>
-      ${window.PLATTFORM && S.ich.owner ? `<section class="karte">
-        <h2>Daten übernehmen</h2>
+        <input type="file" id="logo-wahl" accept="image/png,image/jpeg" style="position:absolute;width:1px;height:1px;opacity:0">` : ""}</div></details>
+      ${window.PLATTFORM && S.ich.owner ? `<details data-key="einst-daten"><summary>Daten übernehmen</summary><div class="innen">
         <p class="leise">Übernahme-Datei (<b>besthome-uebernahme.json</b>) einspielen: Techniker samt Schreibweisen, Firmendaten,
         Bankverbindung, Sätze, nächste Rechnungsnummer und Logo. Gleichnamige Einträge werden überschrieben.</p>
-        <label class="knopf zweit" for="uebernahme-wahl" style="justify-self:start">Übernahme-Datei auswählen</label>
+        <label class="knopf zweit" for="uebernahme-wahl" style="justify-self:start">Datei auswählen</label>
         <input type="file" id="uebernahme-wahl" accept=".json,application/json" style="position:absolute;width:1px;height:1px;opacity:0">
-      </section>` : ""}
+      </div></details>` : ""}</section>
       <p class="leise klein">${window.PLATTFORM ? esc(window.PLATTFORM.speicherText || "") : "Die Daten liegen im Speicher dieser App in deinem claude.ai-Konto und sind auf allen deinen Geräten gleich."}</p>`;
   }
 
@@ -4276,6 +4250,8 @@ Regeln:
   }
 
   // ---------- Ereignisse ----------
+  // Pflichtfeld in einem zugeklappten Bereich: aufklappen, sonst passiert beim Speichern scheinbar nichts
+  document.addEventListener("invalid", (ev) => { for (let d = ev.target.closest("details"); d; d = d.parentElement.closest("details")) d.open = true; }, true);
   document.addEventListener("toggle", (ev) => {
     const d = ev.target;
     if (d.tagName === "DETAILS" && d.dataset.key) { if (d.open) S.offeneDetails.add(d.dataset.key); else S.offeneDetails.delete(d.dataset.key); }
@@ -4314,6 +4290,19 @@ Regeln:
         melde("Probe gespeichert.");
       } catch (e) { if (!e || e.code !== "declined") melde(e.message || String(e), true); }
       b.disabled = false;
+      return;
+    }
+    if (a === "klappe") {
+      const key = b.dataset.key, auf = !S.offeneDetails.has(key);
+      for (const x of ["zeit-neu", "neu-einsatz"]) S.offeneDetails.delete(x);
+      if (auf) S.offeneDetails.add(key);
+      render();
+      return;
+    }
+    if (a === "urlaub-neu") {
+      S.offeneDetails.add("abwesenheit-neu");
+      location.hash = "#kalender";
+      setTimeout(() => { const z = $("#abwesenheiten"); if (z) z.scrollIntoView({ block: "start" }); }, 150);
       return;
     }
     if (a === "wochen-mehr") { S.wochenMehr = b.dataset.k; render(); return; }
@@ -4396,7 +4385,7 @@ Regeln:
       if (ziel) ziel.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
       return;
     }
-    if (a === "filter") { S.filter.status = S.filter.status === b.dataset.status && b.classList.contains("kachel") ? "alle" : b.dataset.status; render(); return; }
+    if (a === "filter") { S.filter.status = b.dataset.status; render(); return; }
     if (a === "bezahlt-umschalten") {
       const nr = b.dataset.nummer;
       const r = S.rechnungen[nr];
