@@ -531,6 +531,7 @@
     name: "extern",
     blobPfad: BLOB,
     schriften: Object.freeze({ normal: new URL("vendor/lib/schrift-normal.ttf", document.baseURI).href, bold: new URL("vendor/lib/schrift-fett.ttf", document.baseURI).href }),
+    erechnung: Object.freeze({ pdflib: new URL("vendor/lib/pdf-lib.min.js", document.baseURI).href, icc: new URL("vendor/lib/srgb.icc", document.baseURI).href }),
     bibliotheken: Object.freeze(Object.fromEntries(Object.entries({ pdf: "pdf.min.js", worker: "pdf.worker.min.js", jspdf: "jspdf.umd.min.js", jszip: "jszip.min.js" })
       .map(([k, f]) => [k, new URL(`vendor/lib/${f}`, document.baseURI).href]))),
     zugaenge: true,

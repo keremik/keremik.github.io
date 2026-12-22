@@ -1251,6 +1251,121 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return doc.output("arraybuffer");
   }
 
+  // ---------- E-Rechnung (ZUGFeRD / Factur-X, Profil EN 16931) ----------
+
+  const xmlText = (s) => String(s ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").replace(/[<>&"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;" }[c])).trim();
+  const plzOrt = (s) => { const m = /^(?:D-?)?(\d{5})\s+(.+)$/.exec(String(s || "").trim()); return m ? { plz: m[1], ort: m[2].trim() } : null; };
+  /** „IBS GmbH\nStraße 4\n45891 Gelsenkirchen“ -> {name, zusatz, strasse, plz, ort} */
+  function adresseAus(text) {
+    const z = String(text || "").split("\n").map((x) => x.trim()).filter(Boolean);
+    const i = z.findIndex(plzOrt);
+    return { name: z[0] || "", ...(i > 0 ? plzOrt(z[i]) : { plz: "", ort: "" }), strasse: i > 1 ? z[i - 1] : "", zusatz: i > 2 ? z.slice(1, i - 1) : [] };
+  }
+  /** „09.-12.11.2026“, „30.12.2026-02.01.2027“, „12.11.2026“ -> [von, bis] oder null */
+  function zeitraumAus(text) {
+    const m = /^\s*(?:(\d{1,2})\.(?:(\d{1,2})\.)?(\d{4})?\s*[-–]\s*)?(\d{1,2})\.(\d{1,2})\.(\d{4})\s*$/.exec(String(text || ""));
+    if (!m) return null;
+    const bis = `${zwei(+m[4])}.${zwei(+m[5])}.${m[6]}`;
+    const von = m[1] ? `${zwei(+m[1])}.${zwei(+(m[2] || m[5]))}.${m[3] || m[6]}` : bis;
+    return gueltigesDatum(von) && gueltigesDatum(bis) && parseDatum(von) <= parseDatum(bis) ? [von, bis] : null;
+  }
+  const EINHEITEN = { "std.": "HUR", "std": "HUR", "stunden": "HUR", "km": "KMT", "stk.": "H87", "stk": "H87", "stück": "H87", "m": "MTR", "m²": "MTK", "tag": "DAY", "tage": "DAY", "pauschale": "LS", "psch.": "LS" };
+
+  /**
+   * Rechnungsdaten als XML nach EN 16931 (CII, wie ZUGFeRD es in die PDF legt).
+   * Liefert {xml, fehler}: fehler nennt, was fehlt – dann ist xml null.
+   */
+  function rechnungXml(meta, einst) {
+    const fehler = [];
+    const an = adresseAus(meta.empfaenger ?? einst.empfaenger);
+    const von = plzOrt(einst.firma_plz_ort);
+    if (!einst.firma_name) fehler.push("Firmenname fehlt (Einstellungen)");
+    if (!einst.firma_strasse || !von) fehler.push("Straße oder „PLZ Ort“ der eigenen Firma fehlt (Einstellungen)");
+    const ustId = (/[A-Z]{2}[A-Z0-9]{2,12}/.exec(String(einst.firma_ust_id || "").toUpperCase().replace(/[\s.]/g, "").replace(/^UST-?ID(NR)?:?/, "")) || [""])[0];
+    if (!/^DE\d{9}$/.test(ustId)) fehler.push("USt-IdNr. fehlt oder ist unvollständig, z. B. DE123456789 (Einstellungen)");
+    const iban = String(einst.bank_iban || "").toUpperCase().replace(/\s/g, "");
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) fehler.push("IBAN fehlt (Einstellungen)");
+    if (!an.name || !an.plz) fehler.push("Adresse des Empfängers ist unvollständig (letzte Zeile „PLZ Ort“)");
+    const satz = Number(meta.mwst_satz);
+    if (!(satz > 0)) fehler.push("0 % Umsatzsteuer braucht einen Grund – das kann die E-Rechnung hier noch nicht");
+    const posten = (meta.gruppen || []).flatMap((g) => (g.positionen || []).map((p) => ({ ...p, gruppe: g.titel || "" })));
+    if (!posten.length) fehler.push("Keine Positionen");
+    if (posten.some((p) => !String(p.titel || "").trim())) fehler.push("Eine Position hat keine Beschreibung");
+    if (!gueltigesDatum(meta.datum)) fehler.push("Rechnungsdatum fehlt");
+    if (fehler.length) return { xml: null, fehler };
+
+    const x = xmlText, geld = (z) => Number(z).toFixed(2), tag = (t) => t.split(".").reverse().join("");
+    const datum = (t, ns = "udt") => `<${ns}:DateTimeString format="102">${tag(t)}</${ns}:DateTimeString>`;
+    const faellig = parseDatum(meta.datum); faellig.setUTCDate(faellig.getUTCDate() + (Number(einst.zahlungsziel_tage) || 0));
+    const zeitraum = zeitraumAus(meta.leistungszeitraum);
+    const zeilen = posten.map((p, i) => {
+      // Rabatt: die Norm verlangt einen positiven Preis und dafür eine negative Menge
+      const neg = Number(p.einzelpreis) < 0;
+      const preis = Math.abs(Number(p.einzelpreis)), menge = Number(p.menge) * (neg ? -1 : 1);
+      return `<ram:IncludedSupplyChainTradeLineItem><ram:AssociatedDocumentLineDocument><ram:LineID>${i + 1}</ram:LineID></ram:AssociatedDocumentLineDocument>
+<ram:SpecifiedTradeProduct><ram:Name>${x(p.titel)}</ram:Name>${p.gruppe ? `<ram:Description>${x(p.gruppe)}</ram:Description>` : ""}</ram:SpecifiedTradeProduct>
+<ram:SpecifiedLineTradeAgreement><ram:NetPriceProductTradePrice><ram:ChargeAmount>${Number(preis.toFixed(4))}</ram:ChargeAmount></ram:NetPriceProductTradePrice></ram:SpecifiedLineTradeAgreement>
+<ram:SpecifiedLineTradeDelivery><ram:BilledQuantity unitCode="${EINHEITEN[String(p.einheit || "").trim().toLowerCase()] || "C62"}">${Number(menge.toFixed(4))}</ram:BilledQuantity></ram:SpecifiedLineTradeDelivery>
+<ram:SpecifiedLineTradeSettlement><ram:ApplicableTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>${satz}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
+<ram:SpecifiedTradeSettlementLineMonetarySummation><ram:LineTotalAmount>${geld(p.gesamt)}</ram:LineTotalAmount></ram:SpecifiedTradeSettlementLineMonetarySummation></ram:SpecifiedLineTradeSettlement></ram:IncludedSupplyChainTradeLineItem>`;
+    }).join("\n");
+    const kontakt = einst.bearbeiter || einst.firma_inhaber;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100" xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100" xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100" xmlns:qdt="urn:un:unece:uncefact:data:standard:QualifiedDataType:100">
+<rsm:ExchangedDocumentContext><ram:GuidelineSpecifiedDocumentContextParameter><ram:ID>urn:cen.eu:en16931:2017</ram:ID></ram:GuidelineSpecifiedDocumentContextParameter></rsm:ExchangedDocumentContext>
+<rsm:ExchangedDocument><ram:ID>${x(meta.nummer)}</ram:ID><ram:TypeCode>380</ram:TypeCode><ram:IssueDateTime>${datum(meta.datum)}</ram:IssueDateTime>${zeitraum || !meta.leistungszeitraum ? "" : `<ram:IncludedNote><ram:Content>Leistungszeitraum: ${x(meta.leistungszeitraum)}</ram:Content></ram:IncludedNote>`}</rsm:ExchangedDocument>
+<rsm:SupplyChainTradeTransaction>
+${zeilen}
+<ram:ApplicableHeaderTradeAgreement>
+<ram:SellerTradeParty><ram:Name>${x(einst.firma_name)}${einst.firma_inhaber ? `, Inh. ${x(einst.firma_inhaber)}` : ""}</ram:Name>${kontakt ? `<ram:DefinedTradeContact><ram:PersonName>${x(kontakt)}</ram:PersonName>${einst.firma_telefon ? `<ram:TelephoneUniversalCommunication><ram:CompleteNumber>${x(einst.firma_telefon)}</ram:CompleteNumber></ram:TelephoneUniversalCommunication>` : ""}${einst.firma_email ? `<ram:EmailURIUniversalCommunication><ram:URIID>${x(einst.firma_email)}</ram:URIID></ram:EmailURIUniversalCommunication>` : ""}</ram:DefinedTradeContact>` : ""}
+<ram:PostalTradeAddress><ram:PostcodeCode>${von.plz}</ram:PostcodeCode><ram:LineOne>${x(einst.firma_strasse)}</ram:LineOne><ram:CityName>${x(von.ort)}</ram:CityName><ram:CountryID>DE</ram:CountryID></ram:PostalTradeAddress>${einst.firma_email ? `<ram:URIUniversalCommunication><ram:URIID schemeID="EM">${x(einst.firma_email)}</ram:URIID></ram:URIUniversalCommunication>` : ""}
+<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">${ustId}</ram:ID></ram:SpecifiedTaxRegistration></ram:SellerTradeParty>
+<ram:BuyerTradeParty><ram:Name>${x(an.name)}</ram:Name><ram:PostalTradeAddress><ram:PostcodeCode>${an.plz}</ram:PostcodeCode>${an.strasse ? `<ram:LineOne>${x(an.strasse)}</ram:LineOne>` : ""}${an.zusatz.length ? `<ram:LineTwo>${x(an.zusatz.join(", "))}</ram:LineTwo>` : ""}<ram:CityName>${x(an.ort)}</ram:CityName><ram:CountryID>DE</ram:CountryID></ram:PostalTradeAddress></ram:BuyerTradeParty>
+</ram:ApplicableHeaderTradeAgreement>
+<ram:ApplicableHeaderTradeDelivery>${zeitraum ? `<ram:ActualDeliverySupplyChainEvent><ram:OccurrenceDateTime>${datum(zeitraum[1])}</ram:OccurrenceDateTime></ram:ActualDeliverySupplyChainEvent>` : ""}</ram:ApplicableHeaderTradeDelivery>
+<ram:ApplicableHeaderTradeSettlement><ram:PaymentReference>${x(meta.nummer)}</ram:PaymentReference><ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>
+<ram:SpecifiedTradeSettlementPaymentMeans><ram:TypeCode>58</ram:TypeCode><ram:PayeePartyCreditorFinancialAccount><ram:IBANID>${iban}</ram:IBANID><ram:AccountName>${x(einst.firma_inhaber || einst.firma_name)}</ram:AccountName></ram:PayeePartyCreditorFinancialAccount></ram:SpecifiedTradeSettlementPaymentMeans>
+<ram:ApplicableTradeTax><ram:CalculatedAmount>${geld(meta.mwst)}</ram:CalculatedAmount><ram:TypeCode>VAT</ram:TypeCode><ram:BasisAmount>${geld(meta.netto)}</ram:BasisAmount><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>${satz}</ram:RateApplicablePercent></ram:ApplicableTradeTax>
+${zeitraum ? `<ram:BillingSpecifiedPeriod><ram:StartDateTime>${datum(zeitraum[0])}</ram:StartDateTime><ram:EndDateTime>${datum(zeitraum[1])}</ram:EndDateTime></ram:BillingSpecifiedPeriod>` : ""}
+<ram:SpecifiedTradePaymentTerms>${meta.zahlungstext ?? einst.zahlungstext ? `<ram:Description>${x(meta.zahlungstext ?? einst.zahlungstext)}</ram:Description>` : ""}<ram:DueDateDateTime>${datum(datumText(faellig))}</ram:DueDateDateTime></ram:SpecifiedTradePaymentTerms>
+<ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:LineTotalAmount>${geld(meta.netto)}</ram:LineTotalAmount><ram:TaxBasisTotalAmount>${geld(meta.netto)}</ram:TaxBasisTotalAmount><ram:TaxTotalAmount currencyID="EUR">${geld(meta.mwst)}</ram:TaxTotalAmount><ram:GrandTotalAmount>${geld(meta.brutto)}</ram:GrandTotalAmount><ram:DuePayableAmount>${geld(meta.brutto)}</ram:DuePayableAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+</ram:ApplicableHeaderTradeSettlement>
+</rsm:SupplyChainTradeTransaction>
+</rsm:CrossIndustryInvoice>`;
+    return { xml, fehler };
+  }
+
+  /** Legt das XML in die sichtbare Rechnung (PDF/A-3, ZUGFeRD). PDFLib: pdf-lib; icc: sRGB-Farbprofil als Bytes */
+  async function zugferdPdf(PDFLib, pdf, xml, meta, einst, icc) {
+    const { PDFDocument, PDFName, PDFString, PDFHexString } = PDFLib;
+    const doc = await PDFDocument.load(pdf, { updateMetadata: false });
+    const zeit = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const titel = `Rechnung ${meta.nummer}`, autor = einst.firma_name || "";
+    doc.setTitle(titel); doc.setAuthor(autor); doc.setCreator("Best Home App"); doc.setProducer("Best Home App");
+    doc.setCreationDate(zeit); doc.setModificationDate(zeit);
+    await doc.attach(new TextEncoder().encode(xml), "factur-x.xml", { mimeType: "text/xml", description: "Rechnungsdaten (ZUGFeRD)", creationDate: zeit, modificationDate: zeit, afRelationship: PDFLib.AFRelationship.Alternative });
+    await doc.flush();
+    const ctx = doc.context;
+    const profil = ctx.register(ctx.flateStream(icc, { N: 3 }));
+    doc.catalog.set(PDFName.of("OutputIntents"), ctx.obj([{ Type: "OutputIntent", S: "GTS_PDFA1", OutputConditionIdentifier: PDFString.of("sRGB"), Info: PDFString.of("sRGB"), DestOutputProfile: profil }]));
+    const iso = zeit.toISOString().replace(/\.\d+Z$/, "Z"), x = xmlText;
+    const feld = (n, b) => `<rdf:li rdf:parseType="Resource"><pdfaProperty:name>${n}</pdfaProperty:name><pdfaProperty:valueType>Text</pdfaProperty:valueType><pdfaProperty:category>external</pdfaProperty:category><pdfaProperty:description>${b}</pdfaProperty:description></rdf:li>`;
+    const xmp = `<?xpacket begin="\ufeff" id="W5M0MpCehiHzreSzNTczkc9d"?>
+<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/"><pdfaid:part>3</pdfaid:part><pdfaid:conformance>B</pdfaid:conformance></rdf:Description>
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">${x(titel)}</rdf:li></rdf:Alt></dc:title><dc:creator><rdf:Seq><rdf:li>${x(autor)}</rdf:li></rdf:Seq></dc:creator></rdf:Description>
+<rdf:Description rdf:about="" xmlns:pdf="http://ns.adobe.com/pdf/1.3/"><pdf:Producer>Best Home App</pdf:Producer></rdf:Description>
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><xmp:CreatorTool>Best Home App</xmp:CreatorTool><xmp:CreateDate>${iso}</xmp:CreateDate><xmp:ModifyDate>${iso}</xmp:ModifyDate></rdf:Description>
+<rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#"><pdfaExtension:schemas><rdf:Bag><rdf:li rdf:parseType="Resource"><pdfaSchema:schema>Factur-X PDFA Extension Schema</pdfaSchema:schema><pdfaSchema:namespaceURI>urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#</pdfaSchema:namespaceURI><pdfaSchema:prefix>fx</pdfaSchema:prefix><pdfaSchema:property><rdf:Seq>${feld("DocumentFileName", "Name der eingebetteten XML-Datei")}${feld("DocumentType", "INVOICE")}${feld("Version", "Version des Factur-X-Schemas")}${feld("ConformanceLevel", "Profil der Rechnungsdaten")}</rdf:Seq></pdfaSchema:property></rdf:li></rdf:Bag></pdfaExtension:schemas></rdf:Description>
+<rdf:Description rdf:about="" xmlns:fx="urn:factur-x:pdfa:CrossIndustryDocument:invoice:1p0#"><fx:DocumentType>INVOICE</fx:DocumentType><fx:DocumentFileName>factur-x.xml</fx:DocumentFileName><fx:Version>1.0</fx:Version><fx:ConformanceLevel>EN 16931</fx:ConformanceLevel></rdf:Description>
+</rdf:RDF></x:xmpmeta>
+<?xpacket end="w"?>`;
+    doc.catalog.set(PDFName.of("Metadata"), ctx.register(ctx.stream(new TextEncoder().encode(xmp), { Type: "Metadata", Subtype: "XML" })));
+    const id = PDFHexString.of(fingerabdruck(meta.nummer + iso) + fingerabdruck(iso + autor));
+    ctx.trailerInfo.ID = ctx.obj([id, id]);
+    return doc.save({ useObjectStreams: false });
+  }
+
   // ---------- Rechnung zusammenstellen ----------
 
   /** Erstellt die Rechnungsdaten einer Woche (ohne Nummer/Datum). */
@@ -1755,7 +1870,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const Kern = {
     textAusSeiten, parseText, normName, istHotel, blockKey, minuten, stunden, parseDatum, datumText, wocheVon,
     wocheZeitraum, arbeitstage, runden, zahl, zahlGenau, euro, einsaetze, wochen, signatur, gruppen, summen, leistungszeitraum,
-    offeneWochen, rechnungPdf, rechnungsDaten, freieRechnungsDaten, zahlEingabe, belegAuswerten, belegAusText, datumAus, fingerabdruck, rechnungGeaendert, kanonisch, kurznameVon, spanneEingabe, betrag, uhrzeitKurz, SEGMENTE, zettelAbdruck,
+    offeneWochen, rechnungPdf, rechnungXml, zugferdPdf, rechnungsDaten, freieRechnungsDaten, zahlEingabe, belegAuswerten, belegAusText, datumAus, fingerabdruck, rechnungGeaendert, kanonisch, kurznameVon, spanneEingabe, betrag, uhrzeitKurz, SEGMENTE, zettelAbdruck,
     feiertage, feiertag, abwesenheitsTage, tagessoll, stundenKonto, ABWESENHEITEN, zeitTag, mitEigenenZeiten,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Kern;
@@ -1780,7 +1895,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     firma_name: "", firma_inhaber: "", firma_strasse: "", firma_plz_ort: "", firma_telefon: "", firma_fax: "",
     firma_email: "", firma_web: "", firma_ust_id: "", bank_institut: "", bank_iban: "", bearbeiter: "",
     einleitung: "Herzlichen Dank für Ihr Vertrauen. Wir erlauben uns folgende Beträge in Rechnung zu stellen und freuen uns, wenn Sie sich wieder bei uns melden.",
-    zahlungstext: "Zahlbar innerhalb einer Woche.", zahlungsziel_tage: 7,
+    zahlungstext: "Zahlbar innerhalb einer Woche.", zahlungsziel_tage: 7, erechnung: "nein",
   };
   const KOSTENARTEN = ["Parkkosten", "Hotelkosten für 1 Techniker ohne Frühstück", "Hotelkosten für 1 Techniker mit Frühstück"];
   const WOCHENTAG = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -2167,6 +2282,21 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return K.rechnungPdf(Pdf, meta, einst(), await logoDaten(), await pdfSchriften());
   }
 
+  // E-Rechnung gibt es nur in der eigenständigen Version (Schriften, pdf-lib und Farbprofil liegen dort)
+  const eRechnungMoeglich = () => Boolean(window.PLATTFORM && window.PLATTFORM.erechnung);
+  async function eRechnungVon(meta) {
+    const { xml, fehler } = K.rechnungXml(meta, einst());
+    if (fehler.length) throw new Error(`E-Rechnung ${meta.nummer} nicht möglich: ${fehler.join("; ")}.`);
+    if (!(await pdfSchriften())) throw new Error("Die Schriften für die E-Rechnung konnten nicht geladen werden. Bitte Internet prüfen.");
+    const quelle = window.PLATTFORM.erechnung;
+    await ladeSkript(quelle.pdflib);
+    const r = await fetch(quelle.icc);
+    if (!r.ok) throw new Error("Das Farbprofil für die E-Rechnung konnte nicht geladen werden.");
+    return K.zugferdPdf(window.PDFLib, await pdfVon(meta), xml, meta, einst(), new Uint8Array(await r.arrayBuffer()));
+  }
+  /** Fertige Rechnung zum Verschicken: normale PDF oder, wenn eingeschaltet, E-Rechnung (sieht gleich aus) */
+  const pdfZumVersand = (meta) => (einst().erechnung === "ja" && eRechnungMoeglich() ? eRechnungVon(meta) : pdfVon(meta));
+
   async function vorschau(nummer, entwurfMeta = null) {
     const meta = entwurfMeta || S.rechnungen[nummer];
     if (!meta) return;
@@ -2202,7 +2332,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     const meta = S.rechnungen[nummer];
     if (!meta || !S.downloads) return;
     try {
-      const buf = await pdfVon(meta);
+      const buf = await pdfZumVersand(meta);
       await S.downloads.save({ filename: `Rechnung_${nummer}.pdf`, data: new Blob([buf], { type: "application/pdf" }) });
       melde(`Rechnung_${nummer}.pdf gespeichert.`);
     } catch (e) {
@@ -3065,7 +3195,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         const ordner = zip.folder(ordnerName(r));
         const namen = new Set();
         const eindeutig = (n) => { let x = n, i = 2; while (namen.has(x)) x = n.replace(/(\.[^.]+)?$/, (m) => ` (${i++})${m}`); namen.add(x); return x; };
-        ordner.file(`Rechnung_${r.nummer}.pdf`, await pdfVon(r));
+        ordner.file(`Rechnung_${r.nummer}.pdf`, await pdfZumVersand(r));
         for (const z of inhalt.zettel) {
           if (!z.asset) { fehlend.push(z.name); continue; }
           try { ordner.file(`Auftragszettel/${eindeutig(z.name)}`, await dateiBlob(z)); } catch { fehlend.push(z.name); }
@@ -3642,6 +3772,9 @@ select { max-width: 100%; text-overflow: ellipsis; }
           <label class="ganz">Rechnungsempfänger<textarea name="empfaenger" id="e-empfaenger" rows="3">${esc(e.empfaenger)}</textarea></label>
           <label class="ganz">Einleitungstext<textarea name="einleitung" id="e-einleitung" rows="3">${esc(e.einleitung)}</textarea></label>
           <div class="ganz">${f("zahlungstext", "Zahlungshinweis")}</div>
+          ${eRechnungMoeglich() ? `<label class="ganz">E-Rechnung (ZUGFeRD)<select name="erechnung" id="e-erechnung"><option value="nein" ${e.erechnung === "ja" ? "" : "selected"}>aus – normale PDF</option><option value="ja" ${e.erechnung === "ja" ? "selected" : ""}>an – PDF mit eingebetteten Rechnungsdaten</option></select></label>
+          <p class="leise klein ganz">Die Rechnung sieht gleich aus, enthält aber zusätzlich die vorgeschriebenen Daten für den Computer. ${(() => { const r = Object.values(S.rechnungen).sort((x, y) => (x.nummer < y.nummer ? 1 : -1))[0]; if (!r) return "Eine Probe gibt es, sobald eine Rechnung da ist.";
+            const { fehler } = K.rechnungXml(r, e); return fehler.length ? `<b>Dafür fehlt noch:</b> ${esc(fehler.join("; "))}.` : `Alle nötigen Angaben sind da. <button type="button" class="knopf-link" data-aktion="erechnung-probe" data-nummer="${esc(r.nummer)}">Probe mit Rechnung ${esc(r.nummer)} speichern</button>`; })()}</p>` : ""}
         </div>
         <h2>Firma (Absender)</h2>
         <div class="felder">
@@ -4146,6 +4279,16 @@ Regeln:
       b.disabled = false;
       return;
     }
+    if (a === "erechnung-probe") {
+      b.disabled = true;
+      try {
+        const daten = await eRechnungVon(S.rechnungen[b.dataset.nummer]);
+        await S.downloads.save({ filename: `PROBE_E-Rechnung_${b.dataset.nummer}.pdf`, data: new Blob([daten], { type: "application/pdf" }) });
+        melde("Probe gespeichert.");
+      } catch (e) { if (!e || e.code !== "declined") melde(e.message || String(e), true); }
+      b.disabled = false;
+      return;
+    }
     if (a === "wochen-mehr") { S.wochenMehr = b.dataset.k; render(); return; }
     if (a === "kal-csv") { kalenderCsv(); return; }
     if (a === "beleg-ansehen") { belegDialog(b.dataset.id); return; }
@@ -4489,7 +4632,8 @@ Regeln:
         const m = /^\s*(\d{4})\s*-\s*(\d+)\s*$/.exec(wert("naechste_nummer"));
         if (!m) throw new Error("Rechnungsnummer bitte als JAHR-NR angeben, z. B. 2026-074.");
         // nur wirklich geänderte Felder speichern, damit neuere Werte eines anderen Geräts bleiben
-        const geaendert = new Set([...f.keys()].filter((n) => { const el = form.elements[n]; return !el || el.defaultValue === undefined || el.value !== el.defaultValue; }));
+        const geaendert = new Set([...f.keys()].filter((n) => { const el = form.elements[n]; if (el && el.tagName === "SELECT") return !([...el.options].find((o) => o.defaultSelected) || {}).selected;
+          return !el || el.defaultValue === undefined || el.value !== el.defaultValue; }));
         const neu = { ...einst() };
         for (const [n] of f.entries()) if (n !== "naechste_nummer") neu[n] = wert(n);
         for (const n of ["stundensatz", "km_satz", "planung_nacht", "mwst"]) {
