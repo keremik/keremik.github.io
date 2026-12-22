@@ -350,6 +350,11 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .achse span:last-child { transform: translateX(-100%); }
 .auftraege-klein { font-size: .84rem; color: var(--leise); }
 .wochen-summe { display: grid; gap: 6px; font-size: .94rem; padding-top: 14px; border-top: 1px solid var(--linie); }
+.mo-konten { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mo-konten > div { display: grid; gap: 1px; align-content: start; min-width: 0; }
+.mo-konten span { font-size: .76rem; font-weight: 600; color: var(--leise); }
+.mo-konten small { font-size: .74rem; line-height: 1.3; }
+.tag-zelle .abw.beantragt { background: transparent; box-shadow: inset 0 0 0 1px currentColor; }
 /* Arbeitszeitkonto: Feiertage, Urlaub/Krank, Soll-Differenz */
 .diff { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
 .diff.plus { color: var(--gut); }
@@ -360,7 +365,7 @@ dialog::backdrop { background: rgb(0 0 0 / .4); }
 .tag-zelle .ft { font-size: .56rem; font-weight: 600; color: var(--rot); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.1; }
 .abws { display: flex; gap: 2px; justify-content: center; flex-wrap: wrap; }
 .abw { display: inline-block; font-size: .6rem; font-weight: 700; line-height: 1; padding: 2px 4px; border-radius: 4px; }
-.abw.urlaub, .abw-text.urlaub { background: var(--akzent-weich); color: var(--akzent); }
+.abw.urlaub, .abw.urlaub_halb, .abw-text.urlaub, .abw-text.urlaub_halb { background: var(--akzent-weich); color: var(--akzent); }
 .abw.krank, .abw-text.krank { background: var(--warn-grund); color: var(--warn); }
 .abw-text { margin-left: auto; font-size: .84rem; font-weight: 600; border-radius: 980px; padding: 3px 10px; }
 .chip.feiertag { background: var(--rot-grund); color: var(--rot); white-space: normal; }
@@ -1627,18 +1632,55 @@ select { max-width: 100%; text-overflow: ellipsis; }
     return feiertagsJahre[jahr][datum] || null;
   }
 
-  const ABWESENHEITEN = { urlaub: "Urlaub", krank: "Krank" };
+  const ABWESENHEITEN = { urlaub: "Urlaub", krank: "Krank", urlaub_halb: "Halber Tag Urlaub" };
+  const gilt = (a) => a.status !== "beantragt" && a.status !== "abgelehnt"; // ohne Status: von einem Admin eingetragen
 
-  /** Einträge [{art, von, bis}] -> {"TT.MM.JJJJ": "urlaub"|"krank"}; an einem Tag mit beidem zählt „krank“ */
+  /** Einträge [{art, von, bis}] -> {"TT.MM.JJJJ": "urlaub"|"urlaub_halb"|"krank"}; an einem Tag mit beidem zählt „krank“.
+   *  Beantragter oder abgelehnter Urlaub zählt nicht. */
   function abwesenheitsTage(liste) {
     const erg = {};
     for (const a of liste || []) {
-      if (!ABWESENHEITEN[a.art] || !gueltigesDatum(a.von) || !gueltigesDatum(a.bis)) continue;
+      if (!gilt(a) || !ABWESENHEITEN[a.art] || !gueltigesDatum(a.von) || !gueltigesDatum(a.bis)) continue;
       const ende = parseDatum(a.bis);
       for (let d = parseDatum(a.von), n = 0; d <= ende && n < 400; d = naechsterTag(d), n++) {
         const t = datumText(d);
-        if (erg[t] !== "krank") erg[t] = a.art;
+        if (erg[t] === "krank") continue;
+        if (a.art === "urlaub" && a.halb) erg[t] = erg[t] === "urlaub_halb" || erg[t] === "urlaub" ? "urlaub" : "urlaub_halb";
+        else erg[t] = a.art;
       }
+    }
+    return erg;
+  }
+
+  /** Pause, die ab der Arbeitszeit (Minuten) nötig ist: über 6 Std. 30, über 9 Std. 45 Minuten */
+  const pauseNoetig = (minutenArbeit) => (minutenArbeit > 540 ? 45 : minutenArbeit > 360 ? 30 : 0);
+  /**
+   * Selbst eingetragene Zeit {datum, von: "07:00", bis: "15:30", pause: 30} als Arbeitstag (Form wie arbeitstage()).
+   * Endet sie vor dem Beginn, geht sie über Mitternacht. Fehler bei unmöglichen Angaben.
+   */
+  function zeitTag(z) {
+    if (!gueltigesDatum(z.datum)) throw new Error("Bitte ein gültiges Datum wählen.");
+    if (!ZEIT_OK_RE.test(z.von || "") || !ZEIT_OK_RE.test(z.bis || "")) throw new Error("Bitte Beginn und Ende als Uhrzeit eintragen.");
+    const pause = Number(z.pause || 0);
+    const von = zuMin(z.von);
+    let bis = zuMin(z.bis);
+    if (bis === von) throw new Error("Beginn und Ende sind gleich.");
+    if (bis < von) bis += 1440;
+    if (!Number.isFinite(pause) || pause < 0 || pause >= bis - von) throw new Error("Die Pause passt nicht zur Arbeitszeit.");
+    if (bis - von > 960) throw new Error("Das wären mehr als 16 Stunden – bitte Beginn und Ende prüfen.");
+    const arbeit = bis - von - pause;
+    const hinweise = [];
+    if (pause < pauseNoetig(arbeit)) hinweise.push(`Bei über ${arbeit > 540 ? 9 : 6} Std. Arbeit sind ${pauseNoetig(arbeit)} Min. Pause nötig.`);
+    if (arbeit > 600) hinweise.push("Mehr als 10 Std. Arbeit an einem Tag.");
+    return { datum: z.datum, spannen: [{ art: "arbeit", spanne: `${z.von}-${z.bis}`, auftrag: "", von, bis }], stunden: Math.round((arbeit / 60) * 100) / 100, einsaetze: [],
+      abfahrtFehlt: false, beginnMin: von, endeMin: bis, beginn: z.von, ende: z.bis, eigen: true, pause, hinweise };
+  }
+  /** Zettel haben immer Vorrang; an Tagen ohne Zettel zählt die freigegebene eigene Zeit */
+  function mitEigenenZeiten(tage, zeiten) {
+    const erg = { ...tage };
+    for (const z of zeiten || []) {
+      if (z.status !== "frei" || erg[z.datum]) continue;
+      try { erg[z.datum] = zeitTag(z); } catch { /* unlesbar: zählt nicht */ }
     }
     return erg;
   }
@@ -1653,17 +1695,18 @@ select { max-width: 100%; text-overflow: ellipsis; }
    * Soll und Ist je Tag von `von` bis `bis` (UTC-Daten) für einen Mitarbeiter.
    * tage: Ergebnis von arbeitstage(), abwesend: abwesenheitsTage(). Soll gilt Mo–Fr, nicht an Feiertagen,
    * nicht bei Urlaub oder Krankheit. Soll und Differenz zählen nur bis `stichtag` (meist heute) und erst ab `ab`
-   * (Beginn der Erfassung – vorher gibt es kein Soll).
+   * (Beginn der Erfassung – vorher gibt es kein Soll). soll: Stunden oder Funktion (Datum) -> Stunden (Teilzeit ab …).
    */
   function stundenKonto({ von, bis, tage = {}, abwesend = {}, soll = 8, stichtag = null, ab = null }) {
     const zeilen = [];
     const summe = { ist: 0, soll: 0, sollGesamt: 0, diff: 0, arbeitstage: 0, urlaub: 0, krank: 0, feiertage: 0 };
-    for (let d = new Date(von), n = 0; d <= bis && n < 400; d = naechsterTag(d), n++) {
+    const sollAm = typeof soll === "function" ? soll : () => soll;
+    for (let d = new Date(von), n = 0; d <= bis && n < 8000; d = naechsterTag(d), n++) {
       const datum = datumText(d), wochentag = d.getUTCDay();
       const ft = feiertag(datum), abw = abwesend[datum] || null;
       const werktag = wochentag >= 1 && wochentag <= 5;
       const vorher = Boolean(ab) && d < ab;
-      const tagSoll = werktag && !ft && !abw && !vorher ? soll : 0;
+      const tagSoll = !werktag || ft || vorher ? 0 : !abw ? sollAm(d) : abw === "urlaub_halb" ? sollAm(d) / 2 : 0;
       const ist = tage[datum] ? tage[datum].stunden : 0;
       // der Stichtag (heute) zählt erst, wenn Stunden da sind – sonst stünde jeden Morgen ein Minus
       const zaehlt = !vorher && (!stichtag || d < stichtag || (+d === +stichtag && ist > 0));
@@ -1673,7 +1716,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       if (zaehlt) { summe.soll += tagSoll; summe.diff += ist - tagSoll; }
       if (ist > 0 && !vorher) summe.arbeitstage += 1;
       if (werktag && ft) summe.feiertage += 1;
-      if (werktag && !ft && abw) summe[abw] += 1;
+      if (werktag && !ft && abw) summe[abw === "urlaub_halb" ? "urlaub" : abw] += abw === "urlaub_halb" ? 0.5 : 1;
     }
     for (const x of ["ist", "soll", "sollGesamt", "diff"]) summe[x] = runden(summe[x]);
     return { tage: zeilen, summe };
@@ -1716,7 +1759,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
     textAusSeiten, parseText, normName, istHotel, blockKey, minuten, stunden, parseDatum, datumText, wocheVon,
     wocheZeitraum, arbeitstage, runden, zahl, zahlGenau, euro, einsaetze, wochen, signatur, gruppen, summen, leistungszeitraum,
     offeneWochen, rechnungPdf, rechnungsDaten, freieRechnungsDaten, zahlEingabe, belegAuswerten, belegAusText, datumAus, fingerabdruck, rechnungGeaendert, kanonisch, kurznameVon, spanneEingabe, betrag, uhrzeitKurz, SEGMENTE, zettelAbdruck,
-    feiertage, feiertag, abwesenheitsTage, tagessoll, stundenKonto, ABWESENHEITEN,
+    feiertage, feiertag, abwesenheitsTage, tagessoll, stundenKonto, ABWESENHEITEN, zeitTag, mitEigenenZeiten,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = Kern;
   else global.Kern = Kern;
@@ -1753,14 +1796,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
     zuordnung: {}, anmeldungen: {}, profile: {}, exportStand: null, dateiUrls: {},
     kunden: [], entwurf: null, entwurfFehler: null, // freie Rechnungen an andere Kunden
     sample: null, sampleBilder: null, vorschlag: null, vorschlagFertig: null, // Belege auslesen
-    einstRoh: null, logo: null, techniker: {}, zettel: {}, kosten: {}, einsaetze: {}, rechnungen: {}, belege: {}, abwesenheiten: {},
+    einstRoh: null, logo: null, techniker: {}, zettel: {}, kosten: {}, einsaetze: {}, rechnungen: {}, belege: {}, abwesenheiten: {}, zeiten: {}, konten: {},
     geladen: new Set(), offeneDetails: new Set(), beschaeftigt: new Set(), loeschBestaetigung: null,
     filter: { status: "alle", techniker: "" },
     kalender: null, // {monat: Date (1. des Monats, UTC), woche: "2026-KW40", techniker: ""}
   };
   // Dateien (Auftragszettel, Belegfotos) liegen unter /_blob/<id>; die eigenständige Version kann in einem Unterordner liegen
   const blobUrl = (id) => `${(window.PLATTFORM && window.PLATTFORM.blobPfad) || "/_blob/"}${id}`;
-  const SAMMLUNGEN = ["techniker", "zettel", "kosten", "einsaetze", "belege", "abwesenheiten"]; // für alle angemeldeten Mitarbeiter
+  const SAMMLUNGEN = ["techniker", "zettel", "kosten", "einsaetze", "belege", "abwesenheiten", "zeiten", "konten"]; // für alle angemeldeten Mitarbeiter
   const istAdmin = () => S.rolle === "admin";
 
   // ---------- Hilfen ----------
@@ -1824,6 +1867,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
     }
     return r;
   }
+
+  /** Stunden-/Urlaubskonto eines Mitarbeiters ändern – ausgehend vom frischen Stand */
+  async function kontoSchreiben(k, f) {
+    const ref = S.db.doc(`konten/${k}`);
+    const d = await ref.get();
+    await ref.set({ ...f(d.exists ? d.data() : {}), techniker: k });
+  }
+  const kontoAendern = (k, f, text) => schreibe(() => kontoSchreiben(k, f), text);
 
   let meldungTimer = 0;
   function melde(text, fehler = false) {
@@ -1945,7 +1996,9 @@ select { max-width: 100%; text-overflow: ellipsis; }
   const einsaetzeVon = (k) => [...einsaetzeGemerkt(k)];
   const wochenGemerkt = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => K.wochen(einsaetzeGemerkt(k)));
   const einsaetzeInWoche = (k, woche) => [...(wochenGemerkt(k)[woche] || [])];
-  const arbeitstageVon = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => K.arbeitstage(einsaetzeGemerkt(k)));
+  const zettelTageVon = gemerkt(["techniker", "zettel", "kosten", "einsaetze"], (k) => K.arbeitstage(einsaetzeGemerkt(k)));
+  const zeitenVon = (k) => Object.entries(S.zeiten).filter(([, x]) => x && x.techniker === k).map(([id, x]) => ({ ...x, id }));
+  const arbeitstageVon = gemerkt(["techniker", "zettel", "kosten", "einsaetze", "zeiten"], (k) => K.mitEigenenZeiten(zettelTageVon(k), zeitenVon(k)));
   function einsaetzeRechnen(k) {
     const t = S.techniker[k];
     if (!t) return [];
@@ -2444,6 +2497,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       <div class="kopf"><h1>Techniker. <span class="grau">Einsätze und Wochen im Blick.</span></h1>
         ${offenGesamt && S.kannSchreiben ? `<button class="knopf" data-aktion="alle-abrechnen" ${S.beschaeftigt.has("alle") ? "disabled" : ""}>${offenGesamt} offene Woche${offenGesamt > 1 ? "n" : ""} abrechnen</button>` : ""}</div>
       ${nurLesen()}
+      ${abschnittFreigaben()}
       ${abschnittUnbekannteNamen()}
       ${(() => { const o = offenSumme(Object.values(S.rechnungen)); return o.offen.length
         ? `<a class="hinweis ${o.ueber.length ? "" : "info"}" href="#rechnungen" style="text-decoration:none">${o.offen.length} Rechnung${o.offen.length > 1 ? "en" : ""} offen · ${esc(K.euro(o.betrag))}${o.ueber.length ? ` – davon ${o.ueber.length} überfällig (${esc(K.euro(o.ueberBetrag))})` : ""} →</a>` : ""; })()}
@@ -2614,6 +2668,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
           <p class="leise klein">Ohne Auftrags-Nr. steht er auf der Rechnung z. B. als „IBS, 31.03.26, 7:45-9:00 Uhr“ mit der Position Arbeitslohn.</p>
         </details>
       </section>` : ""}` : ""}
+      ${abschnittZeiten(k)}
       ${wochen || `<section class="karte leer"><div class="symbol" aria-hidden="true"></div><h2>Noch keine Einsätze</h2>
         <p class="leise">Lade die ersten Auftragszettel hoch – die Einsätze erscheinen hier nach Kalenderwochen sortiert.</p></section>`}
       <section class="karte">
@@ -2628,9 +2683,24 @@ select { max-width: 100%; text-overflow: ellipsis; }
             <label class="ganz">Weitere Schreibweisen auf Zetteln (mit Komma trennen)<input name="aliase" value="${esc((t.aliase || []).join(", "))}" placeholder="z. B. Samed Makbay" id="td-aliase"></label>
             <label>Stundensatz netto in € (leer = ${esc(K.zahl(Number(einst().stundensatz)))} € aus den Einstellungen)<input name="stundensatz" value="${esc(stundensatzVon(k) ? K.zahl(stundensatzVon(k)) : "")}" inputmode="decimal" placeholder="${esc(K.zahl(Number(einst().stundensatz)))}" id="td-satz"></label>
             <label>Tagessoll in Stunden (Mo–Fr)<input name="tagessoll" value="${esc(stdText(sollVon(k)))}" inputmode="decimal" id="td-soll"></label>
+            <label>Neues Tagessoll gilt ab (leer = schon immer)<input type="date" name="soll_gilt" id="td-soll-gilt"></label>
             <label>Soll zählt ab (leer = erster Einsatz)<input type="date" name="soll_ab" value="${esc(datumOderNull(t.soll_ab) ? t.soll_ab.split(".").reverse().join("-") : "")}" id="td-soll-ab"></label>
             <button class="knopf zweit">Speichern</button>
           </form></details>
+        <details data-key="konten"><summary>Stundenkonto und Urlaubskonto</summary>
+          ${(() => { const konto = S.konten[k] || {}, jahr = utcHeute().getUTCFullYear(); const zt = (x) => String(x ?? "").replace(".", ",");
+            const jahre = [jahr, jahr + 1];
+            return `<form data-form="konto" class="felder" data-techniker="${esc(k)}">
+            <label>Urlaubstage im Jahr<input name="urlaub_tage" inputmode="decimal" value="${esc(zt(Number.isFinite(konto.urlaub_tage) ? konto.urlaub_tage : URLAUB_STANDARD))}" id="ko-urlaub"></label>
+            ${jahre.map((j) => `<label>Übertrag ${j} in Tagen (z. B. 3 oder -5)<input name="uebertrag_${j}" value="${esc(zt((konto.uebertrag || {})[j]))}" placeholder="0" id="ko-ue-${j}"></label>`).join("")}
+            <label>Stunden beim Start der App (z. B. 12,5 oder -4)<input name="start" value="${esc(zt(konto.start))}" placeholder="0" id="ko-start"></label>
+            <button class="knopf zweit">Speichern</button></form>
+          <h3 style="margin-top:18px">Auszahlung, Freizeit, Korrektur</h3>
+          <div class="liste">${(konto.buchungen || []).map((x) => `<div class="liste-zeile"><div class="text"><b>${diffText(Number(x.stunden) || 0)} Std.</b><div class="leise klein">${esc(x.datum)}${x.text ? ` · ${esc(x.text)}` : ""}</div></div>${loeschKnopf("buchung-loeschen", `${k}|${x.id}`, "Löschen")}</div>`).join("")}</div>
+          <form data-form="buchung" class="felder" data-techniker="${esc(k)}">
+            <label>Stunden (-10 = ausgezahlt oder abgebaut)<input name="stunden" required id="bu-std" placeholder="-10"></label>
+            <label>Grund<input name="text" maxlength="100" id="bu-text" placeholder="z. B. Auszahlung Dezember"></label>
+            <button class="knopf zweit">Buchen</button></form>`; })()}</details>
       </section>` : ""}
       <datalist id="kostenarten">${KOSTENARTEN.map((x) => `<option value="${esc(x)}"></option>`).join("")}</datalist>`;
   }
@@ -3121,7 +3191,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
 
   // ---------- Daten übernehmen (Übernahme-Datei, z. B. aus der claude.ai-Version) ----------
-  const UEBERNAHME_PFAD = /^(techniker|einstellungen|zettel|kosten|belege|einsaetze|abwesenheiten|dateien|rechnungen)\/[^/]+$/;
+  const UEBERNAHME_PFAD = /^(techniker|einstellungen|zettel|kosten|belege|einsaetze|abwesenheiten|zeiten|konten|dateien|rechnungen)\/[^/]+$/;
   const UEBERNAHME_GEHEIM = (p) => p === "einstellungen/app" || p === "einstellungen/kunden" || p.startsWith("rechnungen/");
   async function uebernahmeLesen(datei) {
     let paket = null;
@@ -3198,7 +3268,90 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
 
   const abwesenheitenVon = (k) => Object.entries(S.abwesenheiten).filter(([, x]) => x && x.techniker === k).map(([id, x]) => ({ ...x, id }));
-  const sollVon = (k) => K.tagessoll((S.techniker[k] || {}).tagessoll);
+  /** Tagessoll an einem Tag: Änderungen gelten „ab …“ (konten/<k>.soll: [{ab: null | "TT.MM.JJJJ", soll}]) */
+  function sollAmVon(k) {
+    const liste = ((S.konten[k] || {}).soll || []).map((x) => ({ ab: x.ab ? datumOderNull(x.ab) : null, soll: K.tagessoll(x.soll) })).sort((a, b) => (a.ab || 0) - (b.ab || 0));
+    const fest = K.tagessoll((S.techniker[k] || {}).tagessoll);
+    return liste.length ? (d) => { let s = liste[0].soll; for (const x of liste) if (!x.ab || x.ab <= d) s = x.soll; return s; } : () => fest;
+  }
+  const sollVon = (k) => sollAmVon(k)(utcHeute());
+  const URLAUB_STANDARD = 28;
+  /** Urlaubskonto eines Jahres: Anspruch + Übertrag − genehmigt; beantragt extra */
+  function urlaubsKonto(k, jahr) {
+    const konto = S.konten[k] || {};
+    const anspruch = Number.isFinite(konto.urlaub_tage) ? konto.urlaub_tage : URLAUB_STANDARD;
+    const uebertrag = Number((konto.uebertrag || {})[jahr]) || 0;
+    const zaehle = (liste) => K.stundenKonto({ von: new Date(Date.UTC(jahr, 0, 1)), bis: new Date(Date.UTC(jahr, 11, 31)), abwesend: K.abwesenheitsTage(liste) }).summe.urlaub;
+    const alle = abwesenheitenVon(k);
+    const genommen = zaehle(alle);
+    const beantragt = zaehle(alle.map((x) => (x.status === "beantragt" ? { ...x, status: "" } : x))) - genommen;
+    return { anspruch, uebertrag, genommen, beantragt, rest: anspruch + uebertrag - genommen };
+  }
+  /** Laufendes Stundenkonto: Startwert + Buchungen (Auszahlung, Freizeit) + alle Differenzen seit Beginn */
+  function stundenSaldo(k, p) {
+    const konto = S.konten[k] || {};
+    const buchungen = (konto.buchungen || []).reduce((s, x) => s + (Number(x.stunden) || 0), 0);
+    const lauf = p.ab === NIE ? 0 : kontoVon(p, p.ab, utcHeute()).summe.diff;
+    return K.runden((Number(konto.start) || 0) + buchungen + lauf);
+  }
+  const datumsText = (x) => (x.von === x.bis ? x.von : `${x.von} – ${x.bis}`);
+  const zahlTage = (n) => `${String(n).replace(".", ",")} Tag${n === 1 ? "" : "e"}`;
+
+  /** Techniker: Arbeitszeit eintragen und die letzten Einträge mit ihrem Stand */
+  function abschnittZeiten(k) {
+    if (!S.kannSchreiben) return "";
+    const admin = istAdmin();
+    const eigene = zeitenVon(k).filter((z) => datumOderNull(z.datum)).sort((a, b) => K.parseDatum(b.datum) - K.parseDatum(a.datum));
+    const zettelTage = zettelTageVon(k);
+    const zeile = (z) => {
+      let t = null; try { t = K.zeitTag(z); } catch { /* unlesbar */ }
+      const stand = zettelTage[z.datum] ? `<span class="chip grau">Zettel zählt</span>` : z.status === "frei" ? `<span class="chip gut">freigegeben</span>`
+        : z.status === "abgelehnt" ? `<span class="chip warn">abgelehnt</span>` : `<span class="chip">wartet auf Freigabe</span>`;
+      return `<div class="liste-zeile"><div class="text"><b>${WOCHENTAG[K.parseDatum(z.datum).getUTCDay()]} ${esc(z.datum)}</b>
+        <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} · Pause ${Number(z.pause) || 0} Min.${t ? ` · <b>${esc(stdText(t.stunden))} Std.</b>` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
+        ${t && t.hinweise.length ? `<div class="leise klein" style="color:var(--warn)">${esc(t.hinweise.join(" "))}</div>` : ""}</div>${stand}
+        ${admin || z.status !== "frei" ? loeschKnopf("zeit-loeschen", z.id, "Löschen") : ""}</div>`;
+    };
+    const iso = K.datumText(utcHeute()).split(".").reverse().join("-");
+    const formular = `<form data-form="zeit" class="felder" data-techniker="${esc(k)}">
+        <label>Datum<input type="date" name="datum" required max="${iso}" value="${iso}" id="zeit-datum"></label>
+        <label>Beginn<input type="time" name="von" required id="zeit-von"></label>
+        <label>Ende<input type="time" name="bis" required id="zeit-bis"></label>
+        <label>Pause<select name="pause" id="zeit-pause">${[0, 15, 30, 45, 60, 75, 90, 120].map((m) => `<option value="${m}" ${m === 30 ? "selected" : ""}>${m ? `${m} Minuten` : "keine"}</option>`).join("")}</select></label>
+        <label class="ganz">Notiz (freiwillig)<input name="notiz" maxlength="200" id="zeit-notiz" placeholder="z. B. Lager, Schulung"></label>
+        <button class="knopf">${admin ? "Eintragen" : "Eintragen und zur Freigabe schicken"}</button></form>`;
+    const liste = eigene.length ? `<div class="liste">${eigene.slice(0, 7).map(zeile).join("")}</div>` : "";
+    return admin ? `<section class="karte"><details data-key="zeit-neu"><summary>Arbeitszeit ohne Zettel</summary>
+        <p class="leise klein">Zählt nur fürs Stundenkonto, nie auf der Rechnung. Gibt es für den Tag einen Zettel, zählt der Zettel.</p>${formular}${liste}</details></section>`
+      : `<section class="karte" id="eigene-zeit"><h2>Arbeitszeit eintragen</h2>
+        <p class="leise">Nur für Tage ohne Auftragszettel. Gibt es einen Zettel, zählt immer der Zettel.</p>${formular}${liste}</section>`;
+  }
+
+  /** Admin: offene Zeiten und Urlaubsanträge */
+  function abschnittFreigaben() {
+    if (!istAdmin() || !S.kannSchreiben) return "";
+    const name = (k) => (S.techniker[k] || {}).name || k;
+    const nachDat = (a, b) => (datumOderNull(a) || 0) - (datumOderNull(b) || 0);
+    const zeiten = Object.entries(S.zeiten).filter(([, z]) => z && z.status === "offen").sort(([, a], [, b]) => nachDat(a.datum, b.datum));
+    const urlaub = Object.entries(S.abwesenheiten).filter(([, x]) => x && x.status === "beantragt").sort(([, a], [, b]) => nachDat(a.von, b.von));
+    if (!zeiten.length && !urlaub.length) return "";
+    const knoepfe = (art, id) => `<div class="aktionen"><button class="knopf zweit" data-aktion="freigabe" data-art="${art}" data-id="${esc(id)}" data-wert="ja">${art === "urlaub" ? "Genehmigen" : "Freigeben"}</button>
+      <button class="knopf still" data-aktion="freigabe" data-art="${art}" data-id="${esc(id)}" data-wert="nein">Ablehnen</button></div>`;
+    return `<section class="karte" id="freigaben"><h2>Bitte freigeben (${zeiten.length + urlaub.length})</h2><div class="liste">
+      ${urlaub.map(([id, x]) => { const v = datumOderNull(x.von), u = v ? urlaubsKonto(x.techniker, v.getUTCFullYear()) : null;
+        const tage = v && datumOderNull(x.bis) ? K.stundenKonto({ von: v, bis: K.parseDatum(x.bis), abwesend: K.abwesenheitsTage([{ ...x, status: "" }]) }).summe.urlaub : 0;
+        const zugleich = v ? Object.values(S.abwesenheiten).filter((y) => y && y.techniker !== x.techniker && y.status !== "abgelehnt" && y.status !== "beantragt" && y.art === "urlaub" && datumOderNull(y.von) && datumOderNull(y.bis) && K.parseDatum(y.von) <= K.parseDatum(x.bis) && K.parseDatum(y.bis) >= v).map((y) => name(y.techniker)) : [];
+        return `<div class="liste-zeile"><div class="text"><b>${esc(name(x.techniker))} · Urlaub${x.halb ? " (halber Tag)" : ""}</b>
+          <div class="leise klein">${esc(datumsText(x))} · ${zahlTage(tage)}${u ? ` · danach noch ${zahlTage(u.rest - tage)}` : ""}${x.notiz ? ` · ${esc(x.notiz)}` : ""}</div>
+          ${zugleich.length ? `<div class="leise klein" style="color:var(--warn)">Zur selben Zeit im Urlaub: ${esc([...new Set(zugleich)].join(", "))}</div>` : ""}</div>${knoepfe("urlaub", id)}</div>`; }).join("")}
+      ${zeiten.map(([id, z]) => { let t = null; try { t = K.zeitTag(z); } catch { /* unlesbar */ }
+        const zettel = S.techniker[z.techniker] && zettelTageVon(z.techniker)[z.datum];
+        return `<div class="liste-zeile"><div class="text"><b>${esc(name(z.techniker))} · ${esc(z.datum)}</b>
+          <div class="leise klein">${esc(z.von)} – ${esc(z.bis)} · Pause ${Number(z.pause) || 0} Min.${t ? ` · ${esc(stdText(t.stunden))} Std.` : ""}${z.notiz ? ` · ${esc(z.notiz)}` : ""}</div>
+          ${zettel ? `<div class="leise klein" style="color:var(--warn)">Für diesen Tag gibt es einen Zettel – es zählt der Zettel (${esc(stdText(zettel.stunden))} Std.).</div>` : ""}
+          ${t && t.hinweise.length ? `<div class="leise klein" style="color:var(--warn)">${esc(t.hinweise.join(" "))}</div>` : ""}</div>${knoepfe("zeit", id)}</div>`; }).join("")}
+      </div>${zeiten.length > 1 ? `<button class="knopf" data-aktion="freigabe-alle">Alle ${zeiten.length} Zeiten freigeben</button>` : ""}</section>`;
+  }
   const stdText = (x) => K.zahl(x).replace(/,00$/, "").replace(/(,\d)0$/, "$1"); // 8 / 7,5 / 0,25
   /** +1,5 / −8 / ±0 */
   const diffText = (x) => (Math.abs(x) < 0.005 ? "±0" : `${x > 0 ? "+" : "−"}${stdText(Math.abs(x))}`);
@@ -3228,7 +3381,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   function kalenderProK() {
     return Object.fromEntries(kalenderMitarbeiter().map((k) => {
       const tage = arbeitstageVon(k), abwesend = K.abwesenheitsTage(abwesenheitenVon(k));
-      return [k, { tage, abwesend, soll: sollVon(k), ab: sollAbVon(k, tage) }];
+      return [k, { tage, abwesend, soll: sollVon(k), sollAm: sollAmVon(k), ab: sollAbVon(k, tage) }];
     }));
   }
 
@@ -3240,7 +3393,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
   }
 
   /** Soll/Ist je Tag; Soll und Differenz zählen ab Beginn der Erfassung bis heute */
-  const kontoVon = (p, von, bis) => K.stundenKonto({ von, bis, tage: p.tage, abwesend: p.abwesend, soll: p.soll, stichtag: utcHeute(), ab: p.ab });
+  const kontoVon = (p, von, bis) => K.stundenKonto({ von, bis, tage: p.tage, abwesend: p.abwesend, soll: p.sollAm, stichtag: utcHeute(), ab: p.ab });
   const nachDatum = (konto) => Object.fromEntries(konto.tage.map((x) => [x.datum, x]));
 
   function kalenderStart(daten) {
@@ -3294,7 +3447,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         <span class="nr">${d.getUTCDate()}</span>
         ${ft ? `<span class="ft">${esc(ft.kurz)}</span>` : ""}
         ${mit.length ? `<span class="punkte">${mit.map((k) => punkt(k)).join("")}</span><span class="std">${esc(stdText(K.runden(std)))}</span>` : ""}
-        ${abw.length ? `<span class="abws">${abw.map(([k, x]) => `<span class="abw ${x}"${mehrere ? ` style="box-shadow:inset 0 -2px 0 ${farben[k]}"` : ""}>${x === "urlaub" ? "U" : "K"}</span>`).join("")}</span>` : ""}
+        ${abw.length ? `<span class="abws">${abw.map(([k, x]) => `<span class="abw ${x}"${mehrere ? ` style="box-shadow:inset 0 -2px 0 ${farben[k]}"` : ""}>${x === "krank" ? "K" : x === "urlaub_halb" ? "½U" : "U"}</span>`).join("")}</span>` : ""}
         ${zeigeDiff ? `<span class="${diffKlasse(z.diff)}">${diffText(z.diff)}</span>` : ""}
       </button>`);
     }
@@ -3306,7 +3459,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
       const s = monatKonto[k].summe;
       const ab = proK[k].ab;
       const abText = ab <= erster ? "" : ab === NIE ? "Soll zählt ab dem ersten Einsatz" : `Soll zählt ab ${K.datumText(ab)}`;
-      const urlaubJahr = K.stundenKonto({ von: new Date(Date.UTC(jahr, 0, 1)), bis: new Date(Date.UTC(jahr, 11, 31)), abwesend: proK[k].abwesend, soll: proK[k].soll }).summe.urlaub;
+      const u = urlaubsKonto(k, jahr), saldo = stundenSaldo(k, proK[k]);
       return `<div class="mo-person" data-k="${esc(k)}">
         <div class="mo-kopf"><span class="wer">${punkt(k)}<b>${esc(name(k))}</b></span><span class="${diffKlasse(s.diff)} gross">${diffText(s.diff)} Std.</span></div>
         <div class="mo-zahlen">
@@ -3316,32 +3469,35 @@ select { max-width: 100%; text-overflow: ellipsis; }
         </div>
         <div class="leise klein">${[`${tageText(s.arbeitstage)} gearbeitet`, s.urlaub ? `Urlaub ${tageText(s.urlaub)}` : "", s.krank ? `krank ${tageText(s.krank)}` : "",
           s.feiertage ? `${s.feiertage} Feiertag${s.feiertage > 1 ? "e" : ""}` : "", abText, `Soll im ganzen Monat ${stdText(s.sollGesamt)} Std. (${stdText(proK[k].soll)} Std. je Werktag)`].filter(Boolean).join(" · ")}</div>
-        <div class="leise klein">Urlaub ${jahr} eingetragen: ${tageText(urlaubJahr)}</div>
+        <div class="mo-konten"><div><span>Stundenkonto gesamt</span><b class="${diffKlasse(saldo)}">${diffText(saldo)} Std.</b></div>
+          <div><span>Resturlaub ${jahr}</span><b>${zahlTage(u.rest)}</b><small class="leise">${zahlTage(u.anspruch)}${u.uebertrag ? ` ${u.uebertrag > 0 ? "+" : "−"} ${String(Math.abs(u.uebertrag)).replace(".", ",")} Übertrag` : ""}, ${String(u.genommen).replace(".", ",")} eingetragen${u.beantragt ? `, ${String(u.beantragt).replace(".", ",")} beantragt` : ""}</small></div></div>
       </div>`;
     }).join("");
 
     // Urlaub und Krankheit
-    const darfLoeschen = (x) => S.kannSchreiben && (istAdmin() || (S.rolle === "techniker" && x.techniker === S.meinK && x.angelegt_von === S.ich.id));
+    const darfLoeschen = (x) => S.kannSchreiben && (istAdmin() || (S.rolle === "techniker" && x.techniker === S.meinK && x.angelegt_von === S.ich.id && (x.art === "krank" || x.status)
+      && !(x.art === "urlaub" && x.status === "genehmigt")));
     const abwListe = ks.flatMap((k) => abwesenheitenVon(k)).filter((x) => {
       const v = datumOderNull(x.von), b = datumOderNull(x.bis);
       return v && b && v <= letzter && b >= erster;
     }).sort((x, y) => K.parseDatum(x.von) - K.parseDatum(y.von) || name(x.techniker).localeCompare(name(y.techniker), "de"));
     const abwZeilen = abwListe.map((x) => {
-      const n = K.stundenKonto({ von: K.parseDatum(x.von), bis: K.parseDatum(x.bis), abwesend: K.abwesenheitsTage([x]) }).summe[x.art] || 0;
-      return `<div class="liste-zeile abwesenheit"><div class="text"><b>${mehrere ? `${punkt(x.techniker, ";margin-right:6px")}${esc(name(x.techniker))} · ` : ""}${esc(K.ABWESENHEITEN[x.art] || x.art)}</b>
-        <div class="leise klein">${x.von === x.bis ? esc(x.von) : `${esc(x.von)} – ${esc(x.bis)}`} · ${tageText(n)} (Mo–Fr ohne Feiertage)${x.notiz ? ` · ${esc(x.notiz)}` : ""}</div></div>
+      const n = K.stundenKonto({ von: K.parseDatum(x.von), bis: K.parseDatum(x.bis), abwesend: K.abwesenheitsTage([{ ...x, status: "" }]) }).summe[x.art] || 0;
+      return `<div class="liste-zeile abwesenheit"><div class="text"><b>${mehrere ? `${punkt(x.techniker, ";margin-right:6px")}${esc(name(x.techniker))} · ` : ""}${esc(K.ABWESENHEITEN[x.art] || x.art)}${x.halb ? " (halber Tag)" : ""}</b>${x.status === "beantragt" ? ` <span class="chip">wartet auf Genehmigung</span>` : x.status === "abgelehnt" ? ` <span class="chip warn">abgelehnt</span>` : ""}
+        <div class="leise klein">${x.von === x.bis ? esc(x.von) : `${esc(x.von)} – ${esc(x.bis)}`} · ${zahlTage(n)} (Mo–Fr ohne Feiertage)${x.notiz ? ` · ${esc(x.notiz)}` : ""}</div></div>
         ${darfLoeschen(x) ? loeschKnopf("abwesenheit-loeschen", x.id, "Löschen") : ""}</div>`;
     }).join("");
     const formK = S.rolle === "techniker" ? S.meinK : einer;
     const formular = S.kannSchreiben && ks.length && (istAdmin() || S.rolle === "techniker") ? `
-      <details data-key="abwesenheit-neu"><summary>Urlaub oder Krankheit eintragen</summary>
+      <details data-key="abwesenheit-neu"><summary>${istAdmin() ? "Urlaub oder Krankheit eintragen" : "Urlaub beantragen oder krank melden"}</summary>
         <form data-form="abwesenheit" class="felder"${formK ? ` data-techniker="${esc(formK)}"` : ""}>
           ${formK ? "" : `<label>Mitarbeiter<select name="techniker" required id="abw-techniker"><option value="">Bitte wählen</option>${ks.map((k) => `<option value="${esc(k)}">${esc(name(k))}</option>`).join("")}</select></label>`}
-          <label>Art<select name="art" id="abw-art"><option value="urlaub">Urlaub</option><option value="krank">Krank</option></select></label>
+          <label>Art<select name="art" id="abw-art"><option value="urlaub">Urlaub</option><option value="urlaub_halb">Urlaub, halber Tag</option><option value="krank">Krank</option></select></label>
           <label>Von<input type="date" name="von" required id="abw-von"></label>
           <label>Bis (leer = nur ein Tag)<input type="date" name="bis" id="abw-bis"></label>
           <label class="ganz">Notiz (freiwillig)<input name="notiz" maxlength="200" id="abw-notiz" placeholder="z. B. Arzttermin, Familienfeier"></label>
-          <button class="knopf">Eintragen</button>
+          <button class="knopf">${istAdmin() ? "Eintragen" : "Abschicken"}</button>
+          ${istAdmin() ? "" : `<p class="leise klein ganz">Urlaub muss Kerem oder Bünyamin genehmigen. Eine Krankmeldung gilt sofort – den Grund bitte nicht eintragen.</p>`}
         </form></details>` : "";
 
     // Woche im Detail
@@ -3369,14 +3525,14 @@ select { max-width: 100%; text-overflow: ellipsis; }
             <div class="kal-zeile"><span class="wer">${punkt(k)}${esc(name(k))}</span>
               <span class="von-bis">${esc(t.beginn)} – ${esc(t.ende)}</span><span class="summe">${esc(K.zahl(t.stunden))} Std.</span></div>
             <div class="balken" aria-hidden="true">${t.spannen.map((sp) => `<span class="${sp.art}" style="left:${pos(sp.von)}%;width:${(pos(sp.bis) - pos(sp.von)).toFixed(2)}%"></span>`).join("")}</div>
-            <div class="auftraege-klein">${auftr}</div>
+            <div class="auftraege-klein">${t.eigen ? `selbst eingetragen · Pause ${t.pause} Min.` : auftr}</div>
             ${sollZeile}
             ${t.abfahrtFehlt ? `<div class="hinweis klein">Abfahrt fehlt auf dem Zettel – Ende ist das Ende der Arbeitszeit.</div>` : ""}
           </div>`;
         }
-        if (abw) return `<div class="kal-eintrag"><div class="kal-zeile"><span class="wer">${punkt(k)}${esc(name(k))}</span><span class="abw-text ${abw}">${K.ABWESENHEITEN[abw]}</span></div></div>`;
+        if (abw && abw !== "urlaub_halb") return `<div class="kal-eintrag"><div class="kal-zeile"><span class="wer">${punkt(k)}${esc(name(k))}</span><span class="abw-text ${abw}">${K.ABWESENHEITEN[abw]}</span></div></div>`;
         if (z.zaehlt && z.soll > 0) fehlt.push(k);
-        return "";
+        if (abw) return `<div class="kal-eintrag"><div class="kal-zeile"><span class="wer">${punkt(k)}${esc(name(k))}</span><span class="abw-text ${abw}">${K.ABWESENHEITEN[abw]}</span></div></div>`;
       }).join("");
       const fehltHtml = fehlt.length ? `<div class="kal-zeile fehlt"><span class="leise">Kein Einsatz eingetragen${mehrere ? ":" : ""}</span>${fehlt.map((k) =>
         `${mehrere ? `<span class="wer">${punkt(k)}${esc(name(k))} ` : "<span>"}<b class="diff minus">${diffText(-wocheTag[k][dt].soll)} Std.</b></span>`).join("")}</div>` : "";
@@ -3404,6 +3560,7 @@ select { max-width: 100%; text-overflow: ellipsis; }
         </div>
         ${mehrere ? `<p class="leise klein">Die Differenz zum Soll je Tag siehst du, wenn du oben einen Mitarbeiter auswählst.</p>` : ""}
       </section>
+      ${abschnittFreigaben()}
       ${ks.length ? `<section class="karte" id="monatsuebersicht">
         <h2>Stunden im ${esc(monatsName)}</h2>
         <div class="mo-liste">${uebersicht}</div>
@@ -3975,6 +4132,23 @@ Regeln:
     if (a === "vorschau") { vorschau(b.dataset.nummer); return; }
     if (a === "pdf-speichern") { b.disabled = true; await pdfSpeichern(b.dataset.nummer); b.disabled = false; return; }
     if (a === "csv") { csvSpeichern(); return; }
+    if (a === "freigabe") {
+      const { art, id, wert } = b.dataset;
+      const pfad = art === "urlaub" ? `abwesenheiten/${id}` : `zeiten/${id}`;
+      const status = wert === "nein" ? "abgelehnt" : art === "urlaub" ? "genehmigt" : "frei";
+      b.disabled = true;
+      await schreibe(() => S.db.doc(pfad).update({ status, entschieden_von: S.ich.id, entschieden_am: new Date().toISOString() }),
+        status === "abgelehnt" ? "Abgelehnt." : art === "urlaub" ? "Urlaub genehmigt." : "Zeit freigegeben.");
+      b.disabled = false;
+      return;
+    }
+    if (a === "freigabe-alle") {
+      b.disabled = true;
+      const offen = Object.entries(S.zeiten).filter(([, z]) => z && z.status === "offen").map(([id]) => id);
+      await schreibe(async () => { for (const id of offen) await S.db.doc(`zeiten/${id}`).update({ status: "frei", entschieden_von: S.ich.id, entschieden_am: new Date().toISOString() }); }, `${offen.length} Zeiten freigegeben.`);
+      b.disabled = false;
+      return;
+    }
     if (a === "wochen-mehr") { S.wochenMehr = b.dataset.k; render(); return; }
     if (a === "kal-csv") { kalenderCsv(); return; }
     if (a === "beleg-ansehen") { belegDialog(b.dataset.id); return; }
@@ -4119,7 +4293,7 @@ Regeln:
       render();
       return;
     }
-    if (["kosten-loeschen", "einsatz-loeschen", "zettel-loeschen", "rechnung-loeschen", "kunde-loeschen", "unlesbar-loeschen", "zugang-loeschen", "abwesenheit-loeschen"].includes(a)) {
+    if (["kosten-loeschen", "einsatz-loeschen", "zettel-loeschen", "rechnung-loeschen", "kunde-loeschen", "unlesbar-loeschen", "zugang-loeschen", "abwesenheit-loeschen", "zeit-loeschen", "buchung-loeschen"].includes(a)) {
       const id = b.dataset.id;
       if (a === "abwesenheit-loeschen") {
         const x = S.abwesenheiten[id];
@@ -4140,6 +4314,12 @@ Regeln:
       S.loeschBestaetigung = null;
       if (a === "zugang-loeschen") {
         if (await schreibe(() => window.PLATTFORM.zugangLoeschen(id), "Zugang gelöscht.")) { S.zugangsListe = null; render(); }
+        return;
+      }
+      if (a === "zeit-loeschen") { await schreibe(() => S.db.doc(`zeiten/${id}`).delete(), "Arbeitszeit gelöscht."); return; }
+      if (a === "buchung-loeschen") {
+        const [k, bid] = id.split("|");
+        await kontoAendern(k, (x) => ({ ...x, buchungen: (x.buchungen || []).filter((y) => y.id !== bid) }), "Buchung gelöscht.");
         return;
       }
       if (a === "abwesenheit-loeschen") {
@@ -4227,15 +4407,44 @@ Regeln:
         if (!v || !b) throw new Error("Bitte ein gültiges Datum angeben.");
         if (b < v) throw new Error("„Bis“ liegt vor „Von“ – bitte die Daten prüfen.");
         if (b - v > 366 * 86400000) throw new Error("Bitte höchstens ein Jahr auf einmal eintragen.");
-        const abwArt = K.ABWESENHEITEN[wert("art")] ? wert("art") : "urlaub";
-        const doppelt = abwesenheitenVon(k).find((x) => { const xv = datumOderNull(x.von), xb = datumOderNull(x.bis); return x.art === abwArt && xv && xb && xv <= b && xb >= v; });
+        const halb = wert("art") === "urlaub_halb";
+        const abwArt = wert("art") === "krank" ? "krank" : "urlaub";
+        if (halb && von !== bis) throw new Error("Ein halber Tag geht nur für einen einzelnen Tag – „Bis“ bitte leer lassen.");
+        const antrag = !istAdmin() && abwArt === "urlaub";
+        const doppelt = abwesenheitenVon(k).find((x) => { const xv = datumOderNull(x.von), xb = datumOderNull(x.bis); return x.art === abwArt && x.status !== "abgelehnt" && xv && xb && xv <= b && xb >= v; });
         if (doppelt) throw new Error(`${K.ABWESENHEITEN[abwArt]} ist in dieser Zeit schon eingetragen (${doppelt.von === doppelt.bis ? doppelt.von : `${doppelt.von} – ${doppelt.bis}`}).`);
         if (await schreibe(() => S.db.collection("abwesenheiten").add({ techniker: k, art: abwArt, von, bis, notiz: wert("notiz").slice(0, 200),
-          erstellt: new Date().toISOString(), angelegt_von: S.ich.id }), `${K.ABWESENHEITEN[abwArt]} für ${S.techniker[k].name} eingetragen: ${von === bis ? von : `${von} – ${bis}`}.`)) {
+          ...(halb ? { halb: true } : {}), ...(antrag ? { status: "beantragt" } : {}),
+          erstellt: new Date().toISOString(), angelegt_von: S.ich.id }), antrag ? `Urlaub beantragt: ${datumsText({ von, bis })}. Kerem oder Bünyamin müssen ihn genehmigen.`
+          : `${K.ABWESENHEITEN[abwArt]} für ${S.techniker[k].name} eingetragen: ${von === bis ? von : `${von} – ${bis}`}.`)) {
           form.reset();
           if (S.kalender) { S.kalender.monat = ersterDes(v); S.kalender.woche = K.wocheVon(v); }
           planeRender();
         }
+      } else if (art === "zeit") {
+        const k = S.rolle === "techniker" ? S.meinK : form.dataset.techniker;
+        const z = { techniker: k, datum: ausIso(wert("datum")), von: wert("von").slice(0, 5), bis: wert("bis").slice(0, 5), pause: Number(wert("pause")) || 0 };
+        const t = K.zeitTag(z);
+        if (K.parseDatum(z.datum) > utcHeute()) throw new Error("Das Datum liegt in der Zukunft.");
+        if (zettelTageVon(k)[z.datum]) throw new Error(`Für den ${z.datum} gibt es schon einen Auftragszettel – der zählt.`);
+        const id = docId(`${k}_${z.datum.split(".").reverse().join("-")}`); // ein Eintrag je Tag
+        const alt = S.zeiten[id];
+        if (alt && alt.status === "frei" && !istAdmin()) throw new Error("Dieser Tag ist schon freigegeben. Änderungen macht Kerem oder Bünyamin.");
+        const status = istAdmin() ? "frei" : "offen";
+        if (await schreibe(() => S.db.doc(`zeiten/${id}`).set({ ...z, notiz: wert("notiz").slice(0, 200), status, erstellt: new Date().toISOString(), angelegt_von: S.ich.id }),
+          `${z.datum}: ${stdText(t.stunden)} Std. ${alt ? "geändert" : "eingetragen"}${status === "offen" ? " – wartet auf Freigabe" : ""}.${t.hinweise.length ? ` Hinweis: ${t.hinweise.join(" ")}` : ""}`)) form.reset();
+      } else if (art === "konto" || art === "buchung") {
+        const k = form.dataset.techniker;
+        const zahlOder = (n, leer) => { const t = wert(n).replace(/\s/g, "").replace(",", ".").replace("−", "-"); if (!t) return leer; const x = Number(t);
+          if (!Number.isFinite(x) || Math.abs(x) > 5000) throw new Error("Bitte eine Zahl eingeben, z. B. 12,5 oder -4."); return x; };
+        const aenderung = art === "konto" ? (x) => {
+          const uebertrag = { ...(x.uebertrag || {}) };
+          for (const [n] of f.entries()) if (n.startsWith("uebertrag_")) uebertrag[n.slice(10)] = zahlOder(n, 0);
+          return { ...x, urlaub_tage: Math.max(0, zahlOder("urlaub_tage", URLAUB_STANDARD)), uebertrag, start: zahlOder("start", 0) };
+        } : (x) => ({ ...x, buchungen: [...(x.buchungen || []), { id: Date.now().toString(36), datum: heuteText(), stunden: zahlOder("stunden", 0), text: wert("text"), von: S.ich.id }] });
+        aenderung(S.konten[k] || {}); // Eingaben prüfen, bevor gespeichert wird
+        if (art === "buchung" && !zahlOder("stunden", 0)) throw new Error("Bitte die Stunden eintragen, z. B. -10.");
+        if (await kontoAendern(k, aenderung, "Gespeichert.") && art === "buchung") form.reset();
       } else if (art === "techniker-daten") {
         const k = form.dataset.techniker;
         if (!wert("name")) throw new Error("Der Name darf nicht leer sein.");
@@ -4245,7 +4454,12 @@ Regeln:
         if (soll && K.tagessoll(soll) !== Number(soll.replace(",", "."))) throw new Error("Bitte beim Tagessoll eine Zahl zwischen 0 und 24 eingeben, z. B. 8.");
         let stundensatz = null;
         if (wert("stundensatz")) { try { stundensatz = K.betrag(wert("stundensatz")); } catch { throw new Error("Bitte beim Stundensatz einen Betrag wie 40 oder 22,50 eingeben."); } }
+        const sollNeu = K.tagessoll(soll), sollGilt = ausIso(wert("soll_gilt"));
+        const sollAlt = sollVon(k);
         await schreibe(async () => {
+          if (sollGilt && sollNeu !== sollAlt) {
+            await kontoSchreiben(k, (x) => ({ ...x, soll: [...(x.soll && x.soll.length ? x.soll : [{ ab: null, soll: sollAlt }]).filter((y) => y.ab !== sollGilt), { ab: sollGilt, soll: sollNeu }] }));
+          } else if (!sollGilt && sollNeu !== sollAlt && ((S.konten[k] || {}).soll || []).length) await kontoSchreiben(k, (x) => ({ ...x, soll: [] })); // „schon immer“
           await einstellungenAendern((x) => ({ ...x, saetze_techniker: { ...(x.saetze_techniker || {}), [k]: stundensatz } }));
           const { stundensatz: _alt, ...rest } = S.techniker[k];
           await S.db.doc(`techniker/${k}`).set({ ...rest, name: wert("name"), kurzname: wert("kurzname"), aliase, tagessoll: K.tagessoll(soll), soll_ab: sollAb });
